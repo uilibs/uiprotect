@@ -869,6 +869,35 @@ async def test_get_camera_video_logging(
     )
 
 
+@pytest.mark.asyncio()
+async def test_get_camera_video_closes_response_on_callback_error(
+    protect_client: ProtectApiClient, now: datetime
+) -> None:
+    """The response is closed when the iterator callback raises."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    start = now - timedelta(seconds=CONSTANTS["camera_video_length"])
+
+    class MockContent:
+        async def iter_chunked(self, chunk_size):
+            yield b"test_chunk"
+
+    mock_response = AsyncMock()
+    mock_response.status = 200
+    mock_response.close = Mock()
+    mock_response.content = MockContent()
+    protect_client.request = AsyncMock(return_value=mock_response)
+
+    async def failing_callback(total: int, chunk: bytes | None) -> None:
+        raise ConnectionResetError
+
+    with pytest.raises(ConnectionResetError):
+        await protect_client.get_camera_video(
+            camera.id, start, now, iterator_callback=failing_callback
+        )
+
+    mock_response.close.assert_called_once()
+
+
 @pytest.mark.skipif(not TEST_THUMBNAIL_EXISTS, reason="Missing testdata")
 @pytest.mark.asyncio()
 async def test_get_event_thumbnail(protect_client: ProtectApiClient):
