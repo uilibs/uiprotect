@@ -898,6 +898,57 @@ async def test_get_camera_video_closes_response_on_callback_error(
     mock_response.close.assert_called_once()
 
 
+@pytest.mark.asyncio()
+async def test_get_camera_video_closes_response_on_http_error(
+    protect_client: ProtectApiClient, now: datetime
+) -> None:
+    """The response is closed when the status check raises."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    start = now - timedelta(seconds=CONSTANTS["camera_video_length"])
+
+    mock_response = AsyncMock()
+    mock_response.status = 403
+    mock_response.close = Mock()
+    protect_client.request = AsyncMock(return_value=mock_response)
+    protect_client._raise_for_status = AsyncMock(side_effect=NotAuthorized)
+
+    with pytest.raises(NotAuthorized):
+        await protect_client.get_camera_video(
+            camera.id, start, now, iterator_callback=AsyncMock()
+        )
+
+    mock_response.close.assert_called_once()
+
+
+@pytest.mark.asyncio()
+async def test_get_camera_video_output_file_with_iterator_callback(
+    protect_client: ProtectApiClient, now: datetime, tmp_path: Path
+) -> None:
+    """Chunks reach both the output file and the iterator callback."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    start = now - timedelta(seconds=CONSTANTS["camera_video_length"])
+
+    class MockContent:
+        async def iter_chunked(self, chunk_size):
+            yield b"test_chunk"
+
+    mock_response = AsyncMock()
+    mock_response.status = 200
+    mock_response.close = Mock()
+    mock_response.content = MockContent()
+    protect_client.request = AsyncMock(return_value=mock_response)
+    callback = AsyncMock()
+    out_path = tmp_path / "out.mp4"
+
+    await protect_client.get_camera_video(
+        camera.id, start, now, output_file=out_path, iterator_callback=callback
+    )
+
+    assert out_path.read_bytes() == b"test_chunk"
+    assert any(call.args[1] == b"test_chunk" for call in callback.await_args_list)
+    mock_response.close.assert_called_once()
+
+
 @pytest.mark.skipif(not TEST_THUMBNAIL_EXISTS, reason="Missing testdata")
 @pytest.mark.asyncio()
 async def test_get_event_thumbnail(protect_client: ProtectApiClient):
