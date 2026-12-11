@@ -3925,27 +3925,31 @@ class ProtectApiClient(BaseApiClient):
             timeout=0,
             params=params,
         )
-        if r.status != 200:
-            await self._raise_for_status(r, True)
+        try:
+            if r.status != 200:
+                await self._raise_for_status(r, True)
 
-        if output_file is not None:
-            async with aiofiles.open(output_file, "wb") as output:
+            if output_file is not None:
+                async with aiofiles.open(output_file, "wb") as output:
 
-                async def callback(total: int, chunk: bytes | None) -> None:
-                    if iterator_callback is not None:
-                        await iterator_callback(total, chunk)
-                    if chunk is not None:
-                        await output.write(chunk)
+                    async def callback(total: int, chunk: bytes | None) -> None:
+                        if iterator_callback is not None:
+                            await iterator_callback(total, chunk)
+                        if chunk is not None:
+                            await output.write(chunk)
 
-                await self._stream_response(r, chunk_size, callback, progress_callback)
-        else:
-            await self._stream_response(
-                r,
-                chunk_size,
-                iterator_callback,
-                progress_callback,
-            )
-        r.close()
+                    await self._stream_response(
+                        r, chunk_size, callback, progress_callback
+                    )
+            else:
+                await self._stream_response(
+                    r,
+                    chunk_size,
+                    iterator_callback,
+                    progress_callback,
+                )
+        finally:
+            r.close()
         return None
 
     async def _get_image_with_retry(
