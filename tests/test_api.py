@@ -13,6 +13,7 @@ from ipaddress import IPv4Address, IPv6Address
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock, patch
 
+import aiofiles
 import aiohttp
 import orjson
 import pytest
@@ -944,7 +945,8 @@ async def test_get_camera_video_output_file_with_iterator_callback(
         camera.id, start, now, output_file=out_path, iterator_callback=callback
     )
 
-    assert out_path.read_bytes() == b"test_chunk"
+    async with aiofiles.open(out_path, "rb") as f:
+        assert await f.read() == b"test_chunk"
     assert any(call.args[1] == b"test_chunk" for call in callback.await_args_list)
     mock_response.close.assert_called_once()
 
