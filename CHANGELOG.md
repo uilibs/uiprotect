@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.8.2 (2026-12-15)
+
+### Bug fixes
+
+
+- Attribute alarm hub events to the hub from metadata.deviceid ([`13d9e5c`](https://github.com/uilibs/uiprotect/commit/13d9e5c75e08eb648fb5c9b6283676a997ffe6f0))
+
+
 ## v25.8.1 (2026-11-23)
 
 ### Bug fixes
