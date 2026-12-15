@@ -13,6 +13,7 @@ from ipaddress import IPv4Address, IPv6Address
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock, patch
 
+import aiofiles
 import aiohttp
 import orjson
 import pytest
@@ -867,6 +868,174 @@ async def test_get_camera_video_logging(
     assert any(
         "Requesting camera video:" in record.message for record in caplog.records
     )
+
+
+def _mock_video_response(status: int = 200, chunks: list[bytes] | None = None) -> Mock:
+    class MockContent:
+        async def _iter(self) -> Any:
+            for chunk in chunks or [b"chunk1", b"chunk2"]:
+                yield chunk
+
+        def iter_chunked(self, chunk_size: int) -> Any:
+            return self._iter()
+
+    response = Mock()
+    response.status = status
+    response.content_length = None
+    response.content = MockContent()
+    response.close = Mock()
+    return response
+
+
+@pytest.mark.asyncio()
+async def test_get_camera_video_closes_response_on_callback_error(
+    protect_client: ProtectApiClient, now: datetime
+) -> None:
+    """Response is closed when the iterator callback raises mid-stream."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    response = _mock_video_response()
+    protect_client.request = AsyncMock(return_value=response)
+
+    async def callback(total: int, chunk: bytes | None) -> None:
+        if chunk is not None:
+            raise ConnectionResetError
+
+    with pytest.raises(ConnectionResetError):
+        await protect_client.get_camera_video(
+            camera.id, now - timedelta(seconds=10), now, iterator_callback=callback
+        )
+
+    response.close.assert_called_once()
+
+
+@pytest.mark.asyncio()
+async def test_get_camera_video_closes_response_on_cancel(
+    protect_client: ProtectApiClient, now: datetime
+) -> None:
+    """Response is closed when the download task is cancelled."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    response = _mock_video_response()
+    protect_client.request = AsyncMock(return_value=response)
+
+    async def callback(total: int, chunk: bytes | None) -> None:
+        if chunk is not None:
+            raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await protect_client.get_camera_video(
+            camera.id, now - timedelta(seconds=10), now, iterator_callback=callback
+        )
+
+    response.close.assert_called_once()
+
+
+@pytest.mark.asyncio()
+async def test_get_camera_video_closes_response_on_http_error(
+    protect_client: ProtectApiClient, now: datetime
+) -> None:
+    """Response is closed when a non-200 status raises."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    response = _mock_video_response(status=500)
+    protect_client.request = AsyncMock(return_value=response)
+    protect_client._raise_for_status = AsyncMock(side_effect=NvrError("boom"))
+
+    with pytest.raises(NvrError):
+        await protect_client.get_camera_video(
+            camera.id, now - timedelta(seconds=10), now, iterator_callback=AsyncMock()
+        )
+
+    response.close.assert_called_once()
+
+
+@pytest.mark.asyncio()
+async def test_get_camera_video_closes_response_on_file_open_error(
+    protect_client: ProtectApiClient, now: datetime, tmp_path: Path
+) -> None:
+    """Response is closed when the output file cannot be opened."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    response = _mock_video_response()
+    protect_client.request = AsyncMock(return_value=response)
+
+    with pytest.raises(FileNotFoundError):
+        await protect_client.get_camera_video(
+            camera.id,
+            now - timedelta(seconds=10),
+            now,
+            output_file=tmp_path / "missing" / "video.mp4",
+        )
+
+    response.close.assert_called_once()
+
+
+@pytest.mark.asyncio()
+async def test_get_camera_video_iterator_callback_success(
+    protect_client: ProtectApiClient, now: datetime
+) -> None:
+    """Successful iterator stream delivers every chunk and closes once."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    response = _mock_video_response()
+    protect_client.request = AsyncMock(return_value=response)
+    received: list[bytes | None] = []
+
+    async def callback(total: int, chunk: bytes | None) -> None:
+        received.append(chunk)
+
+    result = await protect_client.get_camera_video(
+        camera.id, now - timedelta(seconds=10), now, iterator_callback=callback
+    )
+
+    assert result is None
+    assert received == [None, b"chunk1", b"chunk2"]
+    response.close.assert_called_once()
+
+
+@pytest.mark.asyncio()
+async def test_get_camera_video_output_file_success(
+    protect_client: ProtectApiClient, now: datetime, tmp_path: Path
+) -> None:
+    """Successful file stream writes every chunk and closes once."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    response = _mock_video_response()
+    protect_client.request = AsyncMock(return_value=response)
+    out_path = tmp_path / "video.mp4"
+
+    result = await protect_client.get_camera_video(
+        camera.id, now - timedelta(seconds=10), now, output_file=out_path
+    )
+
+    assert result is None
+    async with aiofiles.open(out_path, "rb") as f:
+        assert await f.read() == b"chunk1chunk2"
+    response.close.assert_called_once()
+
+
+@pytest.mark.asyncio()
+async def test_get_camera_video_output_file_with_iterator_callback(
+    protect_client: ProtectApiClient, now: datetime, tmp_path: Path
+) -> None:
+    """File stream with iterator callback writes and forwards every chunk."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    response = _mock_video_response()
+    protect_client.request = AsyncMock(return_value=response)
+    out_path = tmp_path / "video.mp4"
+    received: list[bytes | None] = []
+
+    async def callback(total: int, chunk: bytes | None) -> None:
+        received.append(chunk)
+
+    result = await protect_client.get_camera_video(
+        camera.id,
+        now - timedelta(seconds=10),
+        now,
+        output_file=out_path,
+        iterator_callback=callback,
+    )
+
+    assert result is None
+    assert received == [None, b"chunk1", b"chunk2"]
+    async with aiofiles.open(out_path, "rb") as f:
+        assert await f.read() == b"chunk1chunk2"
+    response.close.assert_called_once()
 
 
 @pytest.mark.skipif(not TEST_THUMBNAIL_EXISTS, reason="Missing testdata")
