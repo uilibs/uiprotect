@@ -1,0 +1,15 @@
+{
+  "type": "add",
+  "item": {
+    "id": "33333333-3333-3333-3333-333333333333",
+    "modelKey": "event",
+    "type": "alarmHubEntryOpened",
+    "start": 1735689600000,
+    "device": "cccccccccccc001122334455",
+    "metadata": {
+      "deviceId": {
+        "text": "aaaaaaaaaaaa001122334455"
+      }
+    }
+  }
+}

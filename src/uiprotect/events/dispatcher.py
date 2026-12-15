@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from ..data.websocket import WSAction
 from ..utils import utc_now
-from ._mapping import event_to_protect_event
+from ._mapping import event_device_id, event_to_protect_event
 from .enricher import EventEnricher
 from .protect_event import (
     EVENT_TYPE_TO_CHANNEL,
@@ -69,16 +69,19 @@ class EventDispatcher:
             if raw.end is not None:
                 continue
             channel = EVENT_TYPE_TO_CHANNEL.get(raw.type, ProtectEventChannel.OTHER)
-            if channel is ProtectEventChannel.OTHER or raw.device_id is None:
+            if channel is ProtectEventChannel.OTHER:
                 continue
-            if device_id is not None and raw.device_id != device_id:
+            raw_device_id = event_device_id(raw, channel)
+            if raw_device_id is None:
+                continue
+            if device_id is not None and raw_device_id != device_id:
                 continue
             out.append(
                 event_to_protect_event(
                     raw,
                     channel,
                     self._enricher.enrich(raw),
-                    device_mac=self._device_mac(raw.device_id),
+                    device_mac=self._device_mac(raw_device_id),
                 )
             )
         return out
@@ -102,7 +105,7 @@ class EventDispatcher:
         # alarm-hub / access events that consumers care about.
         if channel is ProtectEventChannel.OTHER:
             return
-        if subject.device_id is None:
+        if event_device_id(subject, channel) is None:
             _LOGGER.warning(
                 "Public event %s missing required 'device' field — dropping",
                 subject.id,
@@ -123,7 +126,7 @@ class EventDispatcher:
         old_event: PublicEvent | None,
     ) -> list[tuple[ProtectEvent, EventChange]]:
         identity = self._enricher.enrich(subject)
-        device_mac = self._device_mac(subject.device_id)
+        device_mac = self._device_mac(event_device_id(subject, channel))
         # The single idempotency guard: was the event already terminal in the
         # store before this frame? A retransmit/replay finds it so and is
         # suppressed.
@@ -233,7 +236,10 @@ class EventDispatcher:
             if raw.end is not None:
                 continue
             channel = EVENT_TYPE_TO_CHANNEL.get(raw.type, ProtectEventChannel.OTHER)
-            if channel is ProtectEventChannel.OTHER or raw.device_id is None:
+            if channel is ProtectEventChannel.OTHER:
+                continue
+            device_id = event_device_id(raw, channel)
+            if device_id is None:
                 continue
             forced = force_detection and channel is ProtectEventChannel.DETECTION
             if not forced and raw.start >= cutoff:
@@ -246,7 +252,7 @@ class EventDispatcher:
                 raw,
                 channel,
                 self._enricher.enrich(raw),
-                device_mac=self._device_mac(raw.device_id),
+                device_mac=self._device_mac(device_id),
             )
             self._fan_out(event, EventChange.ENDED)
             ended.append(raw)
