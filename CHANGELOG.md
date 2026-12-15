@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.8.3 (2026-12-15)
+
+### Bug fixes
+
+
+- Close video export response when streaming fails ([`77a65a0`](https://github.com/uilibs/uiprotect/commit/77a65a0285839f9902a663e0ede439eeee7267f2))
+
+
 ## v25.8.2 (2026-12-15)
 
 ### Bug fixes
