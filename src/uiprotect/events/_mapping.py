@@ -16,6 +16,19 @@ if TYPE_CHECKING:
     from ..data.public_event import PublicEvent
 
 
+def event_device_id(raw: PublicEvent, channel: ProtectEventChannel) -> str | None:
+    """Return the id of the device ``raw`` is attributed to on ``channel``."""
+    # An alarm hub input with a linked camera sends the camera's id in
+    # ``device``; the hub's own id is in ``metadata.deviceId``.
+    if (
+        channel is ProtectEventChannel.ALARM_HUB
+        and raw.metadata is not None
+        and raw.metadata.device_id is not None
+    ):
+        return raw.metadata.device_id
+    return raw.device_id
+
+
 def event_to_protect_event(
     raw: PublicEvent,
     channel: ProtectEventChannel,
@@ -25,7 +38,8 @@ def event_to_protect_event(
     device_mac: str | None = None,
 ) -> ProtectEvent:
     """Build a frozen ``ProtectEvent`` from a validated ``PublicEvent``."""
-    if raw.device_id is None:
+    device_id = event_device_id(raw, channel)
+    if device_id is None:
         raise ValueError("device_id must be present")
     end = end_override if end_override is not None else raw.end
     metadata = raw.metadata
@@ -33,7 +47,7 @@ def event_to_protect_event(
         id=raw.id,
         type=raw.type,
         channel=channel,
-        device_id=raw.device_id,
+        device_id=device_id,
         device_mac=device_mac,
         start=raw.start,
         end=end,

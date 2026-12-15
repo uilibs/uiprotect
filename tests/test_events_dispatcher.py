@@ -333,7 +333,8 @@ def test_active_events_skips_ended_and_other(
     other = PublicEvent(
         api=api, id="other", type=EventType.REBOOT, start=start, device_id="cam-a"
     )
-    for ev in (open_a, open_b, ended, other):
+    no_device = PublicEvent(api=api, id="no-device", type=EventType.MOTION, start=start)
+    for ev in (open_a, open_b, ended, other, no_device):
         _store(api, ev)
     assert {e.id for e in dispatcher.active_events()} == {"open-a", "open-b"}
 
@@ -632,3 +633,86 @@ def test_merge_precedes_fan_out_invariant(
     _store(api, add)
     dispatcher.dispatch(WSAction.ADD, add, None)
     assert seen == [True]
+
+
+def _hub_event(
+    api: ProtectApiClient,
+    event_type: str,
+    *,
+    hub_id: str | None,
+    start: datetime | None = None,
+) -> PublicEvent:
+    start = start or datetime(2026, 1, 1, tzinfo=UTC)
+    payload: dict[str, Any] = {
+        "id": f"{event_type}-{hub_id}",
+        "modelKey": "event",
+        "type": event_type,
+        "start": int(start.timestamp() * 1000),
+        "device": "cam-linked",
+    }
+    if hub_id is not None:
+        payload["metadata"] = {"deviceId": {"text": hub_id}}
+    return _payload_to_event(api, payload)
+
+
+def test_alarm_hub_event_attributed_to_hub_from_metadata(
+    api: ProtectApiClient, dispatcher: EventDispatcher
+) -> None:
+    received = _collect(dispatcher)
+    api.public_bootstrap.cameras["cam-linked"] = _MacStub("cam-linked", "cccccccccccc")  # type: ignore[assignment]
+    api.public_bootstrap.link_stations["hub-1"] = _MacStub("hub-1", "aaaaaaaaaaaa")  # type: ignore[assignment]
+    event = _hub_event(api, "alarmHubEntryOpened", hub_id="hub-1")
+    _store(api, event)
+    dispatcher.dispatch(WSAction.ADD, event, None)
+
+    assert received[0][0].device_id == "hub-1"
+    assert received[0][0].device_mac == "aaaaaaaaaaaa"
+    assert event.device_id == "cam-linked"
+    active = dispatcher.active_events(device_id="hub-1")
+    assert [(e.id, e.device_mac) for e in active] == [(event.id, "aaaaaaaaaaaa")]
+    assert dispatcher.active_events(device_id="cam-linked") == []
+
+
+def test_alarm_hub_event_without_metadata_device_id_unchanged(
+    api: ProtectApiClient, dispatcher: EventDispatcher
+) -> None:
+    received = _collect(dispatcher)
+    event = _hub_event(api, "alarmHubEntryOpened", hub_id=None)
+    _store(api, event)
+    dispatcher.dispatch(WSAction.ADD, event, None)
+
+    assert received[0][0].device_id == "cam-linked"
+    assert [e.id for e in dispatcher.active_events(device_id="cam-linked")] == [
+        event.id
+    ]
+
+
+def test_other_channel_metadata_device_id_ignored(
+    api: ProtectApiClient, dispatcher: EventDispatcher
+) -> None:
+    received = _collect(dispatcher)
+    event = _hub_event(api, "motion", hub_id="hub-1")
+    _store(api, event)
+    dispatcher.dispatch(WSAction.ADD, event, None)
+
+    assert received[0][0].device_id == "cam-linked"
+    assert dispatcher.active_events(device_id="hub-1") == []
+
+
+def test_sweep_attributes_alarm_hub_event_to_hub(
+    api: ProtectApiClient, dispatcher: EventDispatcher
+) -> None:
+    received = _collect(dispatcher)
+    api.public_bootstrap.link_stations["hub-1"] = _MacStub("hub-1", "aaaaaaaaaaaa")  # type: ignore[assignment]
+    event = _hub_event(
+        api,
+        "alarmHubEntryOpened",
+        hub_id="hub-1",
+        start=datetime.now(UTC) - timedelta(hours=2),
+    )
+    _store(api, event)
+
+    assert dispatcher.sweep_stale() == 1
+    assert [(e.device_id, e.device_mac, c) for e, c in received] == [
+        ("hub-1", "aaaaaaaaaaaa", EventChange.ENDED)
+    ]

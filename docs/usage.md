@@ -127,6 +127,10 @@ Notes on the typed event stream:
   `PublicEvent` for fields `ProtectEvent` does not surface. Both are live
   objects, updated in place, not snapshots, so `UPDATED` carries no diff.
   License plate text and face names are not in the public API.
+- `event.device_id` is the device the event belongs to. For an alarm hub event
+  from an input with a linked camera, that is the hub (`metadata.deviceId`),
+  not the camera the console sends in `device`. `event.raw.device_id` keeps
+  the wire value.
 - `protect.active_events(device_id=...)` returns the running events from the
   cache, for example to restore binary sensors after a reload. It works without
   a subscription once `update_public()` has run.
