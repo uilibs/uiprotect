@@ -1009,6 +1009,35 @@ async def test_get_camera_video_output_file_success(
     response.close.assert_called_once()
 
 
+@pytest.mark.asyncio()
+async def test_get_camera_video_output_file_with_iterator_callback(
+    protect_client: ProtectApiClient, now: datetime, tmp_path: Path
+) -> None:
+    """File stream with iterator callback writes and forwards every chunk."""
+    camera = next(iter(protect_client.bootstrap.cameras.values()))
+    response = _mock_video_response()
+    protect_client.request = AsyncMock(return_value=response)
+    out_path = tmp_path / "video.mp4"
+    received: list[bytes | None] = []
+
+    async def callback(total: int, chunk: bytes | None) -> None:
+        received.append(chunk)
+
+    result = await protect_client.get_camera_video(
+        camera.id,
+        now - timedelta(seconds=10),
+        now,
+        output_file=out_path,
+        iterator_callback=callback,
+    )
+
+    assert result is None
+    assert received == [None, b"chunk1", b"chunk2"]
+    async with aiofiles.open(out_path, "rb") as f:
+        assert await f.read() == b"chunk1chunk2"
+    response.close.assert_called_once()
+
+
 @pytest.mark.skipif(not TEST_THUMBNAIL_EXISTS, reason="Missing testdata")
 @pytest.mark.asyncio()
 async def test_get_event_thumbnail(protect_client: ProtectApiClient):
