@@ -714,3 +714,68 @@ def test_sweep_attributes_alarm_hub_event_to_hub(
     assert [(e.device_id, e.device_mac, c) for e, c in received] == [
         (_HUB_ID, "aaaaaaaaaaaa", EventChange.ENDED)
     ]
+
+
+def test_deviceless_update_of_known_event_ignored(
+    api: ProtectApiClient,
+    dispatcher: EventDispatcher,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    received = _collect(dispatcher)
+    frames = _load("smartdetect_deviceless_update.json")
+    event_id = frames[0]["item"]["id"]
+
+    with caplog.at_level("DEBUG", logger="uiprotect"):
+        for frame in frames[:2]:
+            _feed_ws(api, dispatcher, frame)
+        new_event, old_event, updates = api.public_bootstrap.process_events_ws_message(
+            api, frames[2]
+        )
+        _feed_ws(api, dispatcher, frames[2])
+        cached = api.public_bootstrap.events[event_id]
+        assert cached.type is EventType.SMART_DETECT
+        assert cached.device_id == "aabbccddeeff00112233aabb"
+        _feed_ws(api, dispatcher, frames[3])
+
+    assert new_event is None
+    assert old_event is not None
+    assert old_event.device_id == "aabbccddeeff00112233aabb"
+    assert updates == []
+    assert [c for _, c in received] == [EventChange.STARTED, EventChange.ENDED]
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "names no device; ignoring" in caplog.text
+
+
+def test_deviceless_update_of_known_event_applies_remaining_fields(
+    api: ProtectApiClient,
+    dispatcher: EventDispatcher,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    received = _collect(dispatcher)
+    frames = _load("smartdetect_deviceless_end_update.json")
+
+    with caplog.at_level("WARNING", logger="uiprotect"):
+        for frame in frames:
+            _feed_ws(api, dispatcher, frame)
+
+    assert [c for _, c in received] == [EventChange.STARTED, EventChange.ENDED]
+    cached = api.public_bootstrap.events[frames[0]["item"]["id"]]
+    assert cached.type is EventType.SMART_DETECT
+    assert cached.device_id == "aabbccddeeff00112233aabb"
+    assert cached.end is not None
+    assert not caplog.records
+
+
+def test_deviceless_unknown_event_still_warns(
+    api: ProtectApiClient,
+    dispatcher: EventDispatcher,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    received = _collect(dispatcher)
+    frame = _load("deviceless_add.json")
+
+    with caplog.at_level("WARNING", logger="uiprotect.events.dispatcher"):
+        _feed_ws(api, dispatcher, frame)
+
+    assert received == []
+    assert "missing required 'device' field" in caplog.text

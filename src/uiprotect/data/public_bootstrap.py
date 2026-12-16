@@ -94,6 +94,9 @@ DEFAULT_PUBLIC_EVENT_CACHE_SIZE = 1000
 # payload is self-sufficient qualify, so no dangling open event is ever created.
 _BORN_CLOSED_REQUIRED_FIELDS = ("id", "type", "start", "end", "device")
 
+_DEVICELESS_DROP_KEYS = frozenset({"device", "type"})
+_ENVELOPE_KEYS = frozenset({"id", "modelKey"})
+
 
 # Single source of truth: ``ModelType`` -> (store attribute, public model
 # class | None). Only the device types the Public Integration API actually
@@ -722,6 +725,24 @@ class PublicBootstrap:
         # shared, but a deep copy on every event frame is avoided on this hot
         # path.
         old_snapshot = cached.model_copy() if cached is not None else None
+        if (
+            action_type == "update"
+            and cached is not None
+            and cached.device_id is not None
+            and "device" in item
+            and item["device"] is None
+        ):
+            # Protect 7.3.74 follows some ended smart detections with an update
+            # reading ``type: motion, device: null`` for the same id; merging
+            # its ``device`` / ``type`` would turn the cached event into a
+            # deviceless motion event.
+            item = {k: v for k, v in item.items() if k not in _DEVICELESS_DROP_KEYS}
+            if item.keys() <= _ENVELOPE_KEYS:
+                _LOGGER.debug(
+                    "Public WS update for event id=%s names no device; ignoring",
+                    obj_id,
+                )
+                return EventsFrameResult(None, old_snapshot, [])
         self._detection_state_before.clear()
         new, _old = self._apply_action(
             api, action_type, item, ModelType.EVENT, self._events_slot()

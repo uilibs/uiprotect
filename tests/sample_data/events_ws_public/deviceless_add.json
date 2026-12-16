@@ -1,0 +1,11 @@
+{
+  "type": "add",
+  "item": {
+    "id": "11111111-1111-1111-1111-111111111118",
+    "modelKey": "event",
+    "type": "smartDetectZone",
+    "start": 1735690000000,
+    "device": null,
+    "smartDetectTypes": ["person"]
+  }
+}
