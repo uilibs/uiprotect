@@ -32,7 +32,7 @@ from typing import (
 )
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 from pydantic.fields import PrivateAttr
 from pydantic_core import to_jsonable_python
 
@@ -2630,6 +2630,9 @@ class _ExternalArmObject(ProtectBaseObject):
 
 class ExternalArmPin(_ExternalArmObject):
     """A named PIN of an external arm profile; ``code`` is 4 digits."""
+
+    # Validation errors would otherwise echo the input, PIN included.
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     title: str
     code: str = Field(repr=False)

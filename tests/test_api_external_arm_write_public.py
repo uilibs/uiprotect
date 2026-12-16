@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import orjson
 import pytest
+from pydantic import ValidationError
 
 from uiprotect.api import ProtectApiClient
 from uiprotect.data import (
@@ -548,6 +549,23 @@ def test_pin_repr_omits_code() -> None:
     """The ``repr`` of a PIN never shows its code."""
     assert "4829" not in repr(PINS[0])
     assert "Owner" in repr(PINS[0])
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: ExternalArmPin(code="4829"),
+        lambda: ExternalArmPin(title="t", code=4829),
+        lambda: setattr(ExternalArmPin(title="t", code="0000"), "code", 4829),
+    ],
+    ids=["missing-title", "int-code", "assignment"],
+)
+def test_pin_validation_error_omits_code(build: Any) -> None:
+    """A PIN validation error never shows the input code."""
+    with pytest.raises(ValidationError) as exc_info:
+        build()
+
+    assert "4829" not in str(exc_info.value)
 
 
 @pytest.mark.parametrize(
