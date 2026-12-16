@@ -5751,6 +5751,31 @@ async def test_update_public_alarm_hubs_not_authorized_aborts(
         await protect_client.update_public()
 
 
+@pytest.mark.parametrize("public_only", [True, False])
+@pytest.mark.asyncio()
+async def test_deprecated_alarm_hubs_false_still_loads_hubs(public_only: bool) -> None:
+    """``alarm_hubs=False`` is accepted and ignored; hubs still load."""
+    if public_only:
+        client = api_module.ProtectApiClient.public_only(
+            "127.0.0.1", 0, "key", alarm_hubs=False
+        )
+    else:
+        client = api_module.ProtectApiClient(
+            "127.0.0.1", 0, api_key="key", alarm_hubs=False
+        )
+    station, hub = _link_station_pair(client)
+    _mock_update_public_endpoints(
+        client,
+        get_link_stations_public=AsyncMock(return_value=[station]),
+        get_alarm_hubs_public=AsyncMock(return_value=[hub]),
+    )
+
+    pb = await client.update_public()
+
+    assert set(pb.link_stations) == {LINK_STATION_ID, ALARM_HUB_ID}
+    assert set(pb.alarm_hubs) == {ALARM_HUB_ID}
+
+
 def _other_siren_item(siren_id: str = "other-siren-id") -> dict[str, Any]:
     """A second siren payload so a fetch can add or drop one device."""
     return {**_siren_snapshot_item(), "id": siren_id, "mac": "BB"}
