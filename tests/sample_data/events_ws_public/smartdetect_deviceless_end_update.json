@@ -1,0 +1,23 @@
+[
+  {
+    "type": "add",
+    "item": {
+      "id": "11111111-1111-1111-1111-111111111117",
+      "modelKey": "event",
+      "type": "smartDetectZone",
+      "start": 1735690000000,
+      "device": "aabbccddeeff00112233aabb",
+      "smartDetectTypes": ["person"]
+    }
+  },
+  {
+    "type": "update",
+    "item": {
+      "id": "11111111-1111-1111-1111-111111111117",
+      "modelKey": "event",
+      "type": "motion",
+      "device": null,
+      "end": 1735690007000
+    }
+  }
+]
