@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.0 (2026-12-16)
+
+### Features
+
+
+- Cover the public api spec additions since 7.4.110 ([`901ff57`](https://github.com/uilibs/uiprotect/commit/901ff57f3447b4e7741721cd109b5ffc59e94b72))
+
+
 ## v25.8.3 (2026-12-15)
 
 ### Bug fixes
