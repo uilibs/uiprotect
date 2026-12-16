@@ -11,6 +11,7 @@ import pytest
 
 from uiprotect.api import ProtectApiClient
 from uiprotect.data import (
+    ExternalArmPin,
     ExternalArmSchedule,
     ExternalArmScheduleDay,
     ExternalArmScheduleInterval,
@@ -29,6 +30,11 @@ from .test_public_external_arm_profiles_store import (
 
 NEW_ID = "6a1b2c3d4e5f60718293a4c0"
 PIN = "482915"
+PINS = [
+    ExternalArmPin(title="Owner", code="4829"),
+    ExternalArmPin(title="Guest", code="0153"),
+]
+PINS_WIRE = [{"title": "Owner", "code": "4829"}, {"title": "Guest", "code": "0153"}]
 
 
 @pytest.fixture(name="public_client")
@@ -117,9 +123,33 @@ async def test_create_with_every_field(public_client: ProtectApiClient) -> None:
 
 @pytest.mark.asyncio()
 @pytest.mark.parametrize(
+    ("pin_codes", "expected"),
+    [(PINS, PINS_WIRE), ([], [])],
+    ids=["pins", "empty"],
+)
+async def test_create_with_pin_codes(
+    public_client: ProtectApiClient,
+    pin_codes: list[ExternalArmPin],
+    expected: list[dict[str, str]],
+) -> None:
+    """``pin_codes`` is sent as a list of ``title`` / ``code`` objects."""
+    request = _mock_request(public_client, status=201, body=_profile())
+
+    await public_client.create_external_arm_profile_public(
+        title="t", pin_codes=pin_codes
+    )
+
+    assert _sent(request, "post", BASE) == {"title": "t", "pin_codes": expected}
+
+
+@pytest.mark.asyncio()
+@pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
         ({"title": "new"}, {"title": "new"}),
+        ({"pin_codes": PINS}, {"pin_codes": PINS_WIRE}),
+        ({"pin_codes": []}, {"pin_codes": []}),
+        ({"pin_codes": None}, {"pin_codes": None}),
         (
             {"activation_delay": 0, "alarm_ids": []},
             {"activation_delay": 0, "alarm_ids": []},
@@ -145,7 +175,15 @@ async def test_create_with_every_field(public_client: ProtectApiClient) -> None:
             {"deactivation_delay": 5, "alarm_ids": ["a"], "pin_code": PIN},
         ),
     ],
-    ids=["title", "zero-and-empty", "cleared", "set"],
+    ids=[
+        "title",
+        "pin-codes",
+        "pin-codes-empty",
+        "pin-codes-cleared",
+        "zero-and-empty",
+        "cleared",
+        "set",
+    ],
 )
 async def test_update_sends_only_given_fields(
     public_client: ProtectApiClient, kwargs: dict[str, Any], expected: dict[str, Any]
@@ -419,6 +457,97 @@ async def test_invalid_pin_raises_without_value(
     text = str(pin).strip()
     assert text not in str(exc_info.value)
     assert text not in repr(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"pin_code": PIN, "pin_codes": PINS},
+        {"pin_code": None, "pin_codes": PINS},
+        {"pin_code": PIN, "pin_codes": None},
+        {"pin_code": None, "pin_codes": None},
+    ],
+    ids=["both", "null-pin-code", "null-pin-codes", "both-null"],
+)
+@pytest.mark.asyncio()
+async def test_update_pin_code_with_pin_codes_raises(
+    public_client: ProtectApiClient, kwargs: dict[str, Any]
+) -> None:
+    """``pin_code`` and ``pin_codes`` together raise before any request."""
+    request = _mock_request(public_client, body=_profile())
+
+    with pytest.raises(BadRequest, match="pin_code and pin_codes"):
+        await public_client.update_external_arm_profile_public(PROFILE_ID, **kwargs)
+
+    request.assert_not_called()
+
+
+@pytest.mark.asyncio()
+async def test_create_pin_code_with_pin_codes_raises(
+    public_client: ProtectApiClient,
+) -> None:
+    """``pin_code`` and ``pin_codes`` together raise before any request."""
+    request = _mock_request(public_client, status=201, body=_profile())
+
+    with pytest.raises(BadRequest, match="pin_code and pin_codes"):
+        await public_client.create_external_arm_profile_public(
+            title="t", pin_code=PIN, pin_codes=PINS
+        )
+
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("pin", "match"),
+    [
+        (ExternalArmPin(title="t", code="48291"), "code must be"),
+        (ExternalArmPin(title="t", code="123"), "code must be"),
+        (ExternalArmPin(title="t", code="١٢٣٤"), "code must be"),
+        (ExternalArmPin(title="t", code="4829\n"), "code must be"),
+        (ExternalArmPin.model_construct(title="t", code=4829), "code must be"),
+        (ExternalArmPin(title="", code="4829"), "title must be"),
+        (ExternalArmPin(title="  ", code="4829"), "title must be"),
+        (ExternalArmPin.model_construct(title=None, code="4829"), "title must be"),
+    ],
+    ids=[
+        "five-digits",
+        "short",
+        "non-ascii-digits",
+        "trailing-newline",
+        "int-code",
+        "empty-title",
+        "blank-title",
+        "none-title",
+    ],
+)
+@pytest.mark.parametrize("method", ["create", "update"])
+@pytest.mark.asyncio()
+async def test_invalid_pin_codes_raise_without_code(
+    public_client: ProtectApiClient, method: str, pin: ExternalArmPin, match: str
+) -> None:
+    """An invalid ``pin_codes`` entry raises before any request, code omitted."""
+    request = _mock_request(public_client, body=_profile())
+    pins = [PINS[0], pin]
+
+    with pytest.raises(BadRequest, match=match) as exc_info:
+        if method == "create":
+            await public_client.create_external_arm_profile_public(
+                title="t", pin_codes=pins
+            )
+        else:
+            await public_client.update_external_arm_profile_public(
+                PROFILE_ID, pin_codes=pins
+            )
+
+    request.assert_not_called()
+    for code in (PINS[0].code, str(pin.code).strip()):
+        assert code not in str(exc_info.value)
+
+
+def test_pin_repr_omits_code() -> None:
+    """The ``repr`` of a PIN never shows its code."""
+    assert "4829" not in repr(PINS[0])
+    assert "Owner" in repr(PINS[0])
 
 
 @pytest.mark.parametrize(

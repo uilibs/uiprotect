@@ -71,6 +71,7 @@ from uiprotect.api import ProtectApiClient  # noqa: E402
 from uiprotect.data import (  # noqa: E402
     PUBLIC_EVENT_TYPES,
     ArmProfile,
+    ExternalArmPin,
     ExternalArmProfile,
     Fob,
     LinkStation,
@@ -200,8 +201,10 @@ _EXAMPLE_CALLS: dict[str, tuple[Any, ...]] = {
     "update_public": (),
 }
 
-# Keyword arguments an example call cannot derive from the signature alone;
-# ``None`` leaves the parameter unset.
+# Leaves a parameter out of an example call, for methods where ``None`` is a value.
+_OMIT: Any = object()
+
+# Keyword arguments an example call cannot derive from the signature alone.
 _EXAMPLE_KWARG_OVERRIDES: dict[str, dict[str, Any]] = {
     # Rejected on update with ``BadRequest``.
     "update_liveview_public": {"is_default": None, "owner": None},
@@ -213,9 +216,26 @@ _EXAMPLE_KWARG_OVERRIDES: dict[str, dict[str, Any]] = {
             "resetAt": 1,
         }
     },
-    # The generated string fails the client-side PIN check.
-    "create_external_arm_profile_public": {"pin_code": "1234"},
-    "update_external_arm_profile_public": {"pin_code": "1234"},
+    # The generated strings fail the client-side PIN checks, and the deprecated
+    # ``pin_code`` cannot be sent with ``pin_codes``.
+    "create_external_arm_profile_public": {
+        "pin_code": _OMIT,
+        "pin_codes": [ExternalArmPin(title="PIN 1", code="1234")],
+    },
+    "update_external_arm_profile_public": {
+        "pin_code": _OMIT,
+        "pin_codes": [ExternalArmPin(title="PIN 1", code="1234")],
+    },
+}
+
+# Extra example calls per method, each applied over the method's example
+# kwargs, for body fields no single call can send together.
+_EXAMPLE_KWARG_VARIANTS: dict[str, list[dict[str, Any]]] = {
+    name: [{"pin_code": "1234", "pin_codes": _OMIT}]
+    for name in (
+        "create_external_arm_profile_public",
+        "update_external_arm_profile_public",
+    )
 }
 
 _SCALAR_EXAMPLES: dict[Any, Any] = {
@@ -301,7 +321,11 @@ def _example_kwargs(
             raise TypeError(f"{name}({param}): {err}") from err
     overrides = _EXAMPLE_KWARG_OVERRIDES.get(name, {})
     kwargs.update({k: v for k, v in overrides.items() if k in params})
-    return kwargs
+    return _without_omitted(kwargs)
+
+
+def _without_omitted(kwargs: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in kwargs.items() if v is not _OMIT}
 
 
 def _model_arms(annotation: Any) -> list[type[ProtectBaseObject]]:
@@ -326,15 +350,23 @@ def _defaults_only(name: str, kwargs: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _stale_kwarg_overrides() -> list[str]:
-    """``method(parameter)`` for every override that matches no example parameter."""
+def _stale_kwarg_overrides() -> list[tuple[str, str]]:
+    """``(table, method(parameter))`` per override matching no example parameter."""
     planned = set(_EXAMPLE_CALLS) | set(
         registry.for_class(ProtectApiClient.__name__).values()
     )
+    tables: dict[str, dict[str, list[dict[str, Any]]]] = {
+        "_EXAMPLE_KWARG_OVERRIDES": {
+            name: [overrides] for name, overrides in _EXAMPLE_KWARG_OVERRIDES.items()
+        },
+        "_EXAMPLE_KWARG_VARIANTS": _EXAMPLE_KWARG_VARIANTS,
+    }
     return [
-        f"{name}({param})"
-        for name, overrides in _EXAMPLE_KWARG_OVERRIDES.items()
-        for param in overrides
+        (table, f"{name}({param})")
+        for table, entries in tables.items()
+        for name, variants in entries.items()
+        for variant in variants
+        for param in variant
         if name not in planned or param not in _example_params(name)
     ]
 
@@ -363,6 +395,10 @@ def _example_call_plan() -> tuple[list[_ExampleCall], list[str]]:
             continue
         plan.append((name, args, kwargs))
         plan.extend((name, args, other) for other in _defaults_only(name, kwargs))
+        plan.extend(
+            (name, args, _without_omitted({**kwargs, **variant}))
+            for variant in _EXAMPLE_KWARG_VARIANTS.get(name, [])
+        )
     return plan, errors
 
 
@@ -1510,8 +1546,8 @@ def check_request_bodies(spec: dict[str, Any]) -> tuple[list[str], list[str]]:
     )
     warnings.update(
         f"example kwarg override `{override}` matches no example parameter "
-        f"(remove it from `_EXAMPLE_KWARG_OVERRIDES`)"
-        for override in _stale_kwarg_overrides()
+        f"(remove it from `{table}`)"
+        for table, override in _stale_kwarg_overrides()
     )
     return sorted(errors), sorted(warnings)
 

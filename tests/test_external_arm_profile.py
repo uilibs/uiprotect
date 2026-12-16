@@ -99,6 +99,22 @@ def test_scheduled_profile_round_trip(debug: bool) -> None:
     assert profile.unifi_dict() == _SCHEDULED_PROFILE
 
 
+def test_pin_policy_flags_round_trip(debug: bool) -> None:
+    """``arms_without_pin`` and ``skips_pin_lockout`` parse and round-trip."""
+    assert _parse(_SCHEDULED_PROFILE).arms_without_pin is None
+    assert _parse(_SCHEDULED_PROFILE).skips_pin_lockout is None
+    payload = {
+        **_SCHEDULED_PROFILE,
+        "arms_without_pin": True,
+        "skips_pin_lockout": False,
+    }
+    profile = _parse(payload)
+
+    assert profile.arms_without_pin is True
+    assert profile.skips_pin_lockout is False
+    assert profile.unifi_dict() == payload
+
+
 def test_nanosecond_timestamp_truncates_to_microseconds(debug: bool) -> None:
     """A nanosecond ``state_promotion_due_at`` parses to microsecond precision."""
     payload = {

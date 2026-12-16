@@ -647,6 +647,18 @@ def test_public_sensor_sub_models_typed() -> None:
     assert sensor.has_custom_sensitivity_when_armed is True
 
 
+@pytest.mark.parametrize("debug", [True, False])
+def test_public_sensor_without_battery_status(debug: bool) -> None:
+    """A sensor payload without the deprecated ``batteryStatus`` parses."""
+    if not debug:
+        set_no_debug()
+    data = deepcopy(SENSOR_PAYLOAD)
+    del data["batteryStatus"]
+    sensor = PublicSensor.from_unifi_dict(api=Mock(), **data)
+    assert sensor.battery_status is None
+    assert sensor.stats.temperature.value == 22.5
+
+
 def test_public_device_identity_optional_and_round_trips() -> None:
     """``type`` / ``guid`` map to ``device_type`` / ``device_guid`` and round-trip."""
     data = dict(SENSOR_PAYLOAD)
@@ -1011,9 +1023,46 @@ def test_fob_7_3_settings(debug: bool, firmware: str) -> None:
     assert fob.keypad_settings is not None
     assert fob.keypad_settings.beep_enabled is False
     assert fob.keypad_settings.beep_volume == 40
+    assert fob.keypad_settings.arm_indicator_enabled is None
+    assert fob.keypad_settings.night_indicator_brightness is None
     data = fob.unifi_dict()
     for key, value in FOB_7_3_KEYS.items():
-        assert data[key] == value
+        if key == "keypadSettings":
+            assert data[key] == {**dict.fromkeys(_KEYPAD_INDICATOR_KEYS), **value}
+        else:
+            assert data[key] == value
+
+
+_KEYPAD_INDICATORS: dict[str, Any] = {
+    "armIndicatorEnabled": True,
+    "armIndicatorInterval": 5,
+    "armIndicatorBrightness": 80,
+    "nightIndicatorEnabled": False,
+    "nightIndicatorInterval": 60,
+    "nightIndicatorBrightness": 1,
+}
+_KEYPAD_INDICATOR_KEYS = tuple(_KEYPAD_INDICATORS)
+
+
+@pytest.mark.parametrize("debug", [True, False])
+def test_fob_keypad_indicator_settings(debug: bool) -> None:
+    """The 7.4.110 keypad indicator settings parse and round-trip."""
+    if not debug:
+        set_no_debug()
+    keypad = {**FOB_7_3_KEYS["keypadSettings"], **_KEYPAD_INDICATORS}
+    fob = Fob.from_unifi_dict(
+        api=Mock(),
+        **deepcopy({**FOB_PAYLOAD, **FOB_7_3_KEYS, "keypadSettings": keypad}),
+    )
+    settings = fob.keypad_settings
+    assert settings is not None
+    assert settings.arm_indicator_enabled is True
+    assert settings.arm_indicator_interval == 5
+    assert settings.arm_indicator_brightness == 80
+    assert settings.night_indicator_enabled is False
+    assert settings.night_indicator_interval == 60
+    assert settings.night_indicator_brightness == 1
+    assert fob.unifi_dict()["keypadSettings"] == keypad
 
 
 @pytest.mark.parametrize(

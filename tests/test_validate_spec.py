@@ -1546,3 +1546,48 @@ def test_recorded_bodies_cover_hand_written_and_decorated() -> None:
     assert DoorbellMessageType.CUSTOM_MESSAGE in [
         b["lcdMessage"]["type"] for b in cameras if "lcdMessage" in b
     ]
+
+
+def test_recorded_bodies_include_kwarg_variants() -> None:
+    """A variant call sends the field the base example call leaves out."""
+    _recorded, bodies, errors = _recorded_calls()
+    assert errors == []
+    for endpoint in (
+        ("POST", "/v1/external/arm-profiles"),
+        ("PATCH", "/v1/external/arm-profiles/{}"),
+    ):
+        sent = [set(b) & {"pin_code", "pin_codes"} for b in bodies[endpoint]]
+        assert {"pin_codes"} in sent
+        assert {"pin_code"} in sent
+        assert {"pin_code", "pin_codes"} not in sent
+
+
+def test_example_kwargs_omit_drops_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def method(self: Any, on: bool, extra: bool | None = None) -> None: ...
+
+    monkeypatch.setattr(ProtectApiClient, "my_method", method, raising=False)
+    monkeypatch.setattr(
+        validate_spec,
+        "_EXAMPLE_KWARG_OVERRIDES",
+        {"my_method": {"extra": validate_spec._OMIT}},
+    )
+    assert _example_kwargs("my_method", 0) == {"on": True}
+
+
+def test_request_body_stale_kwarg_variant_warns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(validate_spec, "_EXAMPLE_KWARG_OVERRIDES", {})
+    monkeypatch.setattr(
+        validate_spec,
+        "_EXAMPLE_KWARG_VARIANTS",
+        {"update_chime_public": [{"name": "x"}, {"bogus": 1}]},
+    )
+    spec = _body_spec(_props(name={"type": "string"}))
+    _, warnings = _check_body(monkeypatch, spec, {"name": "x"})
+    assert warnings == [
+        (
+            "example kwarg override `update_chime_public(bogus)` matches no "
+            "example parameter (remove it from `_EXAMPLE_KWARG_VARIANTS`)"
+        )
+    ]
