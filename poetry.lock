@@ -413,7 +413,7 @@ version = "3.2.4"
 description = "Bash style brace expander."
 optional = false
 python-versions = ">=3.11"
-groups = ["dev", "docs"]
+groups = ["docs"]
 files = [
     {file = "bracex-3.2.4-py3-none-any.whl", hash = "sha256:82e9e738b63fca213c33211d30b0b1ca330896a1091736e78da2c1bcda93ab30"},
     {file = "bracex-3.2.4.tar.gz", hash = "sha256:c1e67eb59f81445dee15b2c588b7c81352b697cfbd6c4931a2943ea6b71eb5ea"},
@@ -2155,14 +2155,14 @@ xmp = ["defusedxml"]
 
 [[package]]
 name = "platformdirs"
-version = "4.14.5"
+version = "4.14.10"
 description = "A small Python package for determining appropriate platform-specific dirs, e.g. a `user data dir`."
 optional = false
 python-versions = ">=3.11"
 groups = ["main", "dev", "docs"]
 files = [
-    {file = "platformdirs-4.14.5-py3-none-any.whl", hash = "sha256:8e778c6fa421516f4d3369449f8df3b0e1b72c0e0005fe88e3ec772d0a14e750"},
-    {file = "platformdirs-4.14.5.tar.gz", hash = "sha256:32e9921db7385aa8169bee4fe9501923e5715ba9fb7ea3b9c69b0d8e0639f7a1"},
+    {file = "platformdirs-4.14.10-py3-none-any.whl", hash = "sha256:07e98f10d92bf06a67da3ed7c0ddaf972b44d2325294e42e63bf7ac56eb98207"},
+    {file = "platformdirs-4.14.10.tar.gz", hash = "sha256:4c3da89ceb5c706064290a7c1e38bda618f8efeeecb10b738312a35ed6d9e2f0"},
 ]
 
 [[package]]
@@ -3320,7 +3320,7 @@ version = "11.2"
 description = "Wildcard/glob file name matcher."
 optional = false
 python-versions = ">=3.11"
-groups = ["dev", "docs"]
+groups = ["docs"]
 files = [
     {file = "wcmatch-11.2-py3-none-any.whl", hash = "sha256:952bab83c75c233836007a69550a3a8753cf06964c1eb3b84ff11ad5bff1c272"},
     {file = "wcmatch-11.2.tar.gz", hash = "sha256:1605bde546fbde4c063628c7d89eda486909fd4337e51d73a873987fbcb2554c"},
@@ -3454,4 +3454,4 @@ cli = ["pillow", "rich", "typer"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11"
-content-hash = "288730c7c1c1e4692444396980d4eeb6913fff6133868b8018fcc12081f01a5d"
+content-hash = "3b6a455cdba34e85656193c4253581d951c3e41dbacfca50a6ce5cf3c0a9d49b"
