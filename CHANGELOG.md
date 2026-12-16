@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.2 (2026-12-16)
+
+### Bug fixes
+
+
+- Keep device and type of a known event on a deviceless update ([`6d8b295`](https://github.com/uilibs/uiprotect/commit/6d8b2951a8b640af27faa2bec43848c02a5b3ba0))
+
+
 ## v25.9.1 (2026-12-16)
 
 ### Bug fixes
