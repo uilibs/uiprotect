@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.1 (2026-12-16)
+
+### Bug fixes
+
+
+- Always load alarm hubs again ([`f023866`](https://github.com/uilibs/uiprotect/commit/f023866d0baa53e123ff9b03406460b0426bbc9a))
+
+
 ## v25.9.0 (2026-12-16)
 
 ### Features
