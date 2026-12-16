@@ -32,7 +32,7 @@ from typing import (
 )
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 from pydantic.fields import PrivateAttr
 from pydantic_core import to_jsonable_python
 
@@ -1546,7 +1546,8 @@ class PublicSensor(PublicDeviceModel):
     # Nullable on the wire (spec: ``oneOf [string, null]``).
     name: str | None = None
     mount_type: MountType
-    battery_status: PublicBatteryStatus
+    # Deprecated in Protect 7.4.110 for ``wirelessConnectionState.batteryStatus``.
+    battery_status: PublicBatteryStatus | None = None
     stats: PublicSensorStats
     light_settings: PublicSensorThresholdSettings
     humidity_settings: PublicSensorThresholdSettings
@@ -2250,6 +2251,13 @@ class PublicFobArmControlSettings(ProtectBaseObject):
 class PublicFobKeypadSettings(ProtectBaseObject):
     beep_enabled: bool
     beep_volume: int
+    # Added in Protect 7.4.110; read-only, the fob PATCH only takes ``name``.
+    arm_indicator_enabled: bool | None = None
+    arm_indicator_interval: int | None = None
+    arm_indicator_brightness: int | None = None
+    night_indicator_enabled: bool | None = None
+    night_indicator_interval: int | None = None
+    night_indicator_brightness: int | None = None
 
 
 class Fob(PublicDeviceModel):
@@ -2620,6 +2628,16 @@ class _ExternalArmObject(ProtectBaseObject):
         return serialized
 
 
+class ExternalArmPin(_ExternalArmObject):
+    """A named PIN of an external arm profile; ``code`` is 4 digits."""
+
+    # Validation errors would otherwise echo the input, PIN included.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    title: str
+    code: str = Field(repr=False)
+
+
 class ExternalArmScheduleTime(_ExternalArmObject):
     hour: int
     minute: int
@@ -2670,6 +2688,8 @@ class ExternalArmProfile(_ExternalArmObject, ProtectModel):
     updated_by: str | None = None
     active_breach_id: int | None = None
     has_pin: bool | None = None
+    arms_without_pin: bool | None = None
+    skips_pin_lockout: bool | None = None
     model: ModelType | None = ModelType.EXTERNAL_ARM_PROFILE
 
     async def arm(self) -> ExternalArmProfile:

@@ -606,6 +606,7 @@ state through the external arm-profile endpoints instead:
 
 ```python
 from uiprotect.data import (
+    ExternalArmPin,
     ExternalArmSchedule,
     ExternalArmScheduleDay,
     ExternalArmScheduleType,
@@ -627,7 +628,7 @@ created = await protect.create_external_arm_profile_public(
         mon=ExternalArmScheduleDay(type=ExternalArmScheduleType.ALL_DAY)
     ),
     alarm_ids=[alarm_id],
-    pin_code="1234",
+    pin_codes=[ExternalArmPin(title="Owner", code="1234")],
 )
 updated = await protect.update_external_arm_profile_public(
     created.id, title="Late night", activation_delay=None
@@ -646,9 +647,12 @@ Create sends only the keywords you pass; leaving one out, or passing `None`,
 omits it, except `title`, which is required. Update sends only the keywords you
 pass too: an omitted keyword keeps the stored value, and `None` clears it
 (except `title`, which cannot be `None`). An update without any keyword raises
-`BadRequest`. `title` must be a non-empty string and `pin_code` 4 to 6 ASCII
-digits, checked before the request with a `BadRequest` that does not repeat the
-PIN; the library puts it in no log line or message of its own; error text from
+`BadRequest`. `pin_codes` replaces every PIN of the profile; on update an empty
+list clears them, like `None`. Each PIN needs a non-blank `title` and a `code`
+of 4 ASCII digits. `pin_code`, a single PIN of 4 to 6 ASCII digits, is
+deprecated since Protect 7.4.110 and cannot be passed together with
+`pin_codes`. `title` must be a non-empty string. These are checked before the
+request with a `BadRequest` that does not repeat the PIN; the library puts it in no log line or message of its own; error text from
 the console is passed through unchanged. A `schedule` replaces the stored one
 as a whole; weekdays left at `None` are not sent, and a schedule without any
 weekday counts as `None`. An interval may end at `{hour: 24, minute: 0}`; the

@@ -378,8 +378,10 @@ object schemas that declare properties are closed, except union parents, which
 stay open while their closed variants accept the parent's properties. Bodies
 come from the same request spy: every parameter gets a type-correct value from
 `_example_value`, except path placeholders (a sentinel) and
-`_EXAMPLE_KWARG_OVERRIDES`, plus a second call per model parameter whose model
-has no required fields, left at its defaults. Errors are validator errors, a
+`_EXAMPLE_KWARG_OVERRIDES` (where `_OMIT` leaves a parameter out), plus a
+second call per model parameter whose model has no required fields, left at
+its defaults, and one call per `_EXAMPLE_KWARG_VARIANTS` entry for fields no
+single call can send together. Errors are validator errors, a
 body sent to an operation or path the spec omits, a dangling `$ref`, and an
 unbuildable example call; warnings are a spec field or JSON body the client
 never sends, a stale waiver, and a stale override. Findings can be waived in
