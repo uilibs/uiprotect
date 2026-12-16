@@ -1785,9 +1785,7 @@ class ProtectApiClient(BaseApiClient):
         ws_receive_timeout: int | None = None,
         max_retries: int = RETRY_DEFAULT_ATTEMPTS,
         public_refresh_interval: float | None = PUBLIC_REFRESH_INTERVAL,
-        alarm_hubs: bool = False,
     ) -> None:
-        """Create a client; ``alarm_hubs`` is deprecated and ignored."""
         super().__init__(
             host=host,
             port=port,
@@ -1855,7 +1853,6 @@ class ProtectApiClient(BaseApiClient):
         override_connection_host: bool = False,
         max_retries: int = RETRY_DEFAULT_ATTEMPTS,
         public_refresh_interval: float | None = PUBLIC_REFRESH_INTERVAL,
-        alarm_hubs: bool = False,
     ) -> Self:
         """
         Construct a client that operates entirely on the Public Integration API.
@@ -1868,7 +1865,6 @@ class ProtectApiClient(BaseApiClient):
         :meth:`get_meta_info` instead. A revoked or invalid key surfaces as
         :class:`NotAuthorized`. ``override_connection_host`` rewrites the host
         of the public RTSPS URLs to ``host``; it needs no private bootstrap.
-        ``alarm_hubs`` is deprecated and ignored; alarm hubs are always loaded.
         """
         return cls(
             host,

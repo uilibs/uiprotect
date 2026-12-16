@@ -260,9 +260,7 @@ Sensors first seen through `update_public()` are not held.
 
 Alarm hubs are always loaded: `update_public()` fetches `/v1/alarm-hubs` into
 `link_stations`, and devices-websocket frames for a link station with
-`isAlarmHub` are applied and announced. The `alarm_hubs` argument of
-`ProtectApiClient` and `ProtectApiClient.public_only` is deprecated and
-ignored, whatever its value; it will be removed in a future release.
+`isAlarmHub` are applied and announced.
 
 The reconnect resync runs in the background, so `CONNECTED` reaches
 `subscribe_devices_websocket_state` subscribers **before** the cache is
