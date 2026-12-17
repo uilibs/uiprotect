@@ -2155,14 +2155,14 @@ xmp = ["defusedxml"]
 
 [[package]]
 name = "platformdirs"
-version = "4.14.10"
+version = "4.15.0"
 description = "A small Python package for determining appropriate platform-specific dirs, e.g. a `user data dir`."
 optional = false
 python-versions = ">=3.11"
 groups = ["main", "dev", "docs"]
 files = [
-    {file = "platformdirs-4.14.10-py3-none-any.whl", hash = "sha256:07e98f10d92bf06a67da3ed7c0ddaf972b44d2325294e42e63bf7ac56eb98207"},
-    {file = "platformdirs-4.14.10.tar.gz", hash = "sha256:4c3da89ceb5c706064290a7c1e38bda618f8efeeecb10b738312a35ed6d9e2f0"},
+    {file = "platformdirs-4.15.0-py3-none-any.whl", hash = "sha256:163c3011ee2daaa9d328c98cbab692058fc4e2e1a87493ce6297cb799624cfd7"},
+    {file = "platformdirs-4.15.0.tar.gz", hash = "sha256:9eec30ef2018b9ce6c5644a64c9d87b3dbc2329dd759747bc61e5683238971c4"},
 ]
 
 [[package]]
@@ -3456,4 +3456,4 @@ cli = ["pillow", "rich", "typer"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11"
-content-hash = "7f89c0e38dcf92375ad556880a666aad0dd280c605c4d6e24826f3585d417aa2"
+content-hash = "3a245a702a944f0447cd4ee92305582ea2df1df398b21393c656353e0ba80326"
