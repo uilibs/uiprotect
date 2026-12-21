@@ -276,7 +276,9 @@ schedules a single trailing resync for when the window ends, however many
 reconnects land in it. Each of those fires the callback again. `True` means
 every bootstrap endpoint was refetched; `False` means the refresh raised or an
 endpoint failed transiently (timeout, 429, 5xx) and kept its stale data. An
-endpoint the console does not expose is not a failure. The RTSPS refresh is
+endpoint the console does not expose is not a failure, and neither is one the
+key has no permission for (HTTP 403, `PermissionDenied`), except `nvr`, where
+`update_public()` raises. The RTSPS refresh is
 skipped when the cameras fetch failed, and the next successful resync catches
 up; it still runs when only another endpoint failed. It is best-effort: a
 camera whose streams fail to refresh keeps its previous URLs and does not turn
@@ -407,7 +409,10 @@ fetch, or if
 `update_public()` is still running when it arrives. A failed refresh keeps the
 cached data, logs one warning, and is retried on the next turn. The recovery is
 logged once. An endpoint the firmware does not expose (`BadRequest`) is logged
-at debug level only. On consoles without UniFi Identity, `NotAuthorized` from
+at debug level only. An endpoint the key has no permission for
+(`PermissionDenied`) keeps the cached data and is not a failure: its first 403,
+here or in `update_public()`, logs one warning per client, later ones are
+logged at debug level. On consoles without UniFi Identity, `NotAuthorized` from
 `ulp-users` is expected and also logged at debug level.
 
 `close_session()`, `close_public_api_session()` and `async_disconnect_ws()` all
@@ -656,7 +661,7 @@ as a whole; weekdays left at `None` are not sent, and a schedule without any
 weekday counts as `None`. An interval may end at `{hour: 24, minute: 0}`; the
 console returns that end as 23:59. The schedule and the delays are sent as
 given and not checked client-side. Delete answers 204 with no body. A failed
-delete raises (`BadRequest`, `NotAuthorized` for 401 and 403) and leaves the
+delete raises (`BadRequest`, `NotAuthorized` for 401, `PermissionDenied` for 403) and leaves the
 store unchanged.
 
 The profiles are also cached in `public_bootstrap.external_arm_profiles` and

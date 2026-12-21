@@ -121,6 +121,7 @@ from .exceptions import (
     GlobalAlarmManagerError,
     NotAuthorized,
     NvrError,
+    PermissionDenied,
     PublicOnlyModeError,
 )
 from .stream import TalkbackSession, TalkbackStream
@@ -1210,11 +1211,10 @@ class BaseApiClient:
             return
 
         if raise_exception:
-            if status in {
-                HTTPStatus.UNAUTHORIZED.value,
-                HTTPStatus.FORBIDDEN.value,
-            }:
+            if status == HTTPStatus.UNAUTHORIZED.value:
                 raise NotAuthorized(msg % (url, status, reason))
+            if status == HTTPStatus.FORBIDDEN.value:
+                raise PermissionDenied(msg % (url, status, reason))
             if status == HTTPStatus.TOO_MANY_REQUESTS.value:
                 _LOGGER.debug("Too many requests - Login is rate limited: %s", response)
                 raise NvrError(msg % (url, status, reason))
@@ -1825,6 +1825,8 @@ class ProtectApiClient(BaseApiClient):
         # Labels of refresh jobs whose last attempt failed, so each outage
         # warns once and its recovery logs once.
         self._public_refresh_failing: set[str] = set()
+        # Labels of endpoints that answered 403, so each warns once per client.
+        self._public_permission_denied: set[str] = set()
         self._event_dispatcher = None
         self._device_dispatcher = None
         self.ignore_unadopted = ignore_unadopted
@@ -5513,7 +5515,9 @@ class ProtectApiClient(BaseApiClient):
         never half-applied.
 
         A revoked or invalid API key surfaces as :class:`NotAuthorized`; catch
-        it as the reauth signal.
+        it as the reauth signal. An endpoint the key has no permission for
+        (HTTP 403, :class:`PermissionDenied`) is skipped like a missing one and
+        logs one warning per client, except ``nvr``, where it raises.
 
         Public events/devices WS frames that arrive while this method is
         priming are captured and replayed onto the fresh snapshot before it
@@ -5687,6 +5691,8 @@ class ProtectApiClient(BaseApiClient):
                     job.label,
                     err,
                 )
+            elif isinstance(err, PermissionDenied):
+                self._log_public_permission_denied(job.label, err)
             else:
                 self._log_public_refresh_failure(job.label, err)
             return None
@@ -5704,6 +5710,13 @@ class ProtectApiClient(BaseApiClient):
             self._public_refresh_failing.discard(job.label)
             _LOGGER.info("Periodic refresh of %s recovered", job.label)
         return objs
+
+    def _log_public_permission_denied(self, label: str, err: PermissionDenied) -> None:
+        if label in self._public_permission_denied:
+            _LOGGER.debug("%s endpoint still not permitted: %s", label, err)
+            return
+        self._public_permission_denied.add(label)
+        _LOGGER.warning("Skipping %s, the API key lacks permission: %s", label, err)
 
     def _log_public_refresh_failure(
         self, label: str, err: Exception, *, traceback: bool = False
@@ -5815,6 +5828,13 @@ class ProtectApiClient(BaseApiClient):
                     continue
                 if label == "external-arm-profiles" and isinstance(result, Exception):
                     _log_external_arm_profiles_failure(result)
+                elif isinstance(result, PermissionDenied) and label not in {
+                    "nvr",
+                    "ulp-users",
+                }:
+                    # A key that cannot read the NVR is of no use, so ``nvr``
+                    # still raises; ``ulp-users`` keeps its debug message.
+                    self._log_public_permission_denied(label, result)
                 else:
                     _log_or_raise(
                         label, result, tolerate_not_authorized=label == "ulp-users"
