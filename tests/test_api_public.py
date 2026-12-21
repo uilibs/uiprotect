@@ -1797,7 +1797,11 @@ async def test_update_public_rearms_siren_expiry_on_the_snapshot_deadline(
     await armed
 
     assert pb.sirens[SIREN_ID].siren_status.is_active is False
-    assert [msg.new_update_id for msg in captured] == [SIREN_ID]
+    assert [(msg.action, msg.new_update_id) for msg in captured] == [
+        (WSAction.UPDATE, SIREN_ID),
+        (WSAction.UPDATE, SIREN_ID),
+    ]
+    assert "sirenStatus" in captured[0].changed_data
 
 
 @pytest.mark.asyncio()

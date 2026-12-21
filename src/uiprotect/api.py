@@ -148,6 +148,7 @@ if TYPE_CHECKING:
     from uiprotect.data.public_devices import (
         ExternalArmPin,
         ExternalArmSchedule,
+        PublicIdentifiedModel,
         PublicLightDeviceSettings,
         PublicLightModeSettings,
     )
@@ -366,6 +367,42 @@ def _merge_link_station_results(
     return list(merged.values())
 
 
+def _public_wire_fields(obj: PublicIdentifiedModel) -> dict[str, Any]:
+    """Return the wire dict of ``obj``'s set fields, minus ``_WRITE_THROUGH_SKIP``."""
+    skip = type(obj)._WRITE_THROUGH_SKIP
+    # ``unifi_dict(data=...)`` rewrites the dicts it is given in place, so it
+    # gets new ones; ``exclude=`` would re-add nested models and raise on a
+    # field an unvalidated payload left unset.
+    return obj.unifi_dict(
+        data={
+            name: dict(value) if isinstance(value, dict) else value
+            for name, value in obj.__dict__.items()
+            if name not in skip
+        }
+    )
+
+
+def _public_update_frame(
+    model: ModelType, obj: PublicIdentifiedModel, previous: PublicIdentifiedModel
+) -> WSSubscriptionMessage | None:
+    """Build a synthetic devices-WS ``update`` for ``obj``, or ``None`` if unchanged."""
+    before = _public_wire_fields(previous)
+    changed = {
+        key: value
+        for key, value in _public_wire_fields(obj).items()
+        if before.get(key) != value
+    }
+    if not changed:
+        return None
+    return WSSubscriptionMessage(
+        action=WSAction.UPDATE,
+        new_update_id=obj.id,
+        changed_data={"modelKey": model.value, "id": obj.id, **changed},
+        new_obj=obj,
+        old_obj=previous,
+    )
+
+
 def _sensor_flags_wire(sensor: PublicSensor) -> dict[str, Any]:
     """Return a sensor's ``featureFlags`` with only the present keys, as REST sends."""
     return {k: v for k, v in sensor.feature_flags.unifi_dict().items() if v is not None}
@@ -380,7 +417,7 @@ class _PublicRefreshJob(NamedTuple):
 
 # Periodically refreshed public stores, fetched round robin on the
 # ``public_refresh_interval`` timer. Device stores stay off this list: a refetch
-# replaces their objects and would roll back fresher websocket state. The timer
+# overwrites their fields and would roll back fresher websocket state. The timer
 # skips the ``external_arm_profiles`` turn unless the cached NVR reports the
 # external alarm manager; ``update_public`` empties that store otherwise.
 _PUBLIC_REFRESH_JOBS = (
@@ -2536,10 +2573,11 @@ class ProtectApiClient(BaseApiClient):
         Subscribe to devices websocket events.
 
         Besides the frames the console sends, subscribers receive the
-        synthetic ``add`` / ``remove`` frames :meth:`update_public` emits for
-        devices whose membership changed while the websocket was down, so a
-        reconnect resync does not need the caller to re-offer its cached
-        devices. See :meth:`update_public` for the exact guarantee.
+        synthetic ``add`` / ``remove`` / ``update`` frames :meth:`update_public`
+        emits for devices that were added, removed or changed while the
+        websocket was down, so a reconnect resync does not need the caller to
+        re-offer its cached devices. See :meth:`update_public` for the exact
+        guarantee.
 
         Returns a callback that will unsubscribe.
         """
@@ -2747,10 +2785,11 @@ class ProtectApiClient(BaseApiClient):
         ``subscribe_devices_websocket`` instead, which has no such ordering
         requirement.
 
-        A device that joined or left the console while the websocket was down
-        is announced too: every successful ``update_public()`` past the first
+        A device that joined, left or changed while the websocket was down is
+        announced too: every successful ``update_public()`` past the first
         prime (including the reconnect resync) delivers one ``ADDED`` per
-        device new to the cache and one ``REMOVED`` per device that left it.
+        device new to the cache, one ``REMOVED`` per device that left it and
+        one ``UPDATED`` per cached device or NVR whose fields changed.
         A new sensor without feature flags is announced once it is complete.
         See :meth:`update_public` for the exact guarantee.
 
@@ -4937,37 +4976,29 @@ class ProtectApiClient(BaseApiClient):
         pb = self._public_bootstrap
         if pb is None:
             return viewer
-        changed_data: dict[str, Any] = {"modelKey": ModelType.VIEWPORT.value}
-        previous: PublicViewer | None = None
         if (cached := pb.viewers.get(viewer.id)) is None:
             pb.viewers[viewer.id] = cached = viewer
-            action = WSAction.ADD
-            changed_data.update(data)
+            changed_data = {"modelKey": ModelType.VIEWPORT.value, **data}
+            message = WSSubscriptionMessage(
+                action=WSAction.ADD,
+                new_update_id=cached.id,
+                changed_data=changed_data,
+                new_obj=cached,
+                old_obj=None,
+            )
         else:
             previous = cached.model_copy()
             cached._apply_from_response(viewer)
-            if previous.liveview_id == cached.liveview_id:
+            if previous.liveview_id == cached.liveview_id or (
+                (update := _public_update_frame(ModelType.VIEWPORT, cached, previous))
+                is None
+            ):
                 return cached
-            action = WSAction.UPDATE
-            before = previous.unifi_dict()
-            changed_data.update(
-                (key, value)
-                for key, value in cached.unifi_dict().items()
-                if before.get(key) != value
-            )
-            changed_data["id"] = cached.id
+            message = update
         # Protect sends no devices-websocket frame when a viewer's liveview
         # changes, so announce the PATCH like the private ``Viewer`` does.
         if not self._devices_ws_filtered_out(ModelType.VIEWPORT):
-            self.emit_devices_message(
-                WSSubscriptionMessage(
-                    action=action,
-                    new_update_id=cached.id,
-                    changed_data=changed_data,
-                    new_obj=cached,
-                    old_obj=previous,
-                )
-            )
+            self.emit_devices_message(message)
         return cached
 
     async def get_liveviews_public(self) -> list[PublicLiveview]:
@@ -5527,15 +5558,20 @@ class ProtectApiClient(BaseApiClient):
         prime-then-subscribe ordering moot for the typed callbacks, use
         :meth:`subscribe_devices_and_prime` / :meth:`subscribe_events_and_prime`.
 
-        Membership changes are announced on the devices websocket: once the
-        whole batch has merged, every successful call emits one synthetic
-        ``add`` frame per device that is new to the cache and one ``remove``
-        per device that left it. Both :meth:`subscribe_devices_websocket` and
-        typed :meth:`subscribe_devices` subscribers receive them, so a device that
-        appeared or disappeared while the websocket was down — which produces
-        no wire frame — still reaches consumers, and a reconnect resync does
-        not require re-offering the cached devices. The first prime announces
-        nothing (every device would look added), a change a live WS frame
+        A refresh merges each fetched device (and the NVR, while its id is
+        unchanged) into the cached object, so cached objects stay the same
+        objects and keep their open detections and RTSPS streams. Changes are
+        announced on the devices websocket: once the whole batch has merged,
+        every successful call emits one synthetic ``add`` frame per device
+        that is new to the cache and one ``remove`` per device that left it,
+        then one ``update`` per merged device or NVR whose fields differ,
+        carrying those wire fields in ``changed_data``. Both
+        :meth:`subscribe_devices_websocket` and typed :meth:`subscribe_devices`
+        subscribers receive them, so a device that appeared, disappeared or
+        changed while the websocket was down — which produces no wire frame —
+        still reaches consumers, and a reconnect resync does not require
+        re-offering the cached devices. The first prime announces nothing
+        (every device would look added), a membership change a live WS frame
         already announced during the prime is not repeated, and models
         excluded by the devices-WS ``subscribed_models`` filter are skipped.
         A sensor added over the websocket without feature flags is held: its
@@ -5742,10 +5778,11 @@ class ProtectApiClient(BaseApiClient):
         if pb is None:
             pb = PublicBootstrap()
 
-        # Snapshot existing streams before the re-parse below replaces the
-        # camera objects with freshly-built ones (whose ``rtsps_streams``
-        # default to ``None``); they are carried forward by id after the merge so
-        # the never-empty contract holds across a resync.
+        # The merge keeps a cached camera's streams, but an ``add`` frame for a
+        # cached camera that lands during the fetch replaces the object with
+        # one whose ``rtsps_streams`` default to ``None``; they are carried
+        # forward by id after the merge so the never-empty contract holds
+        # across a resync.
         previous_streams = {
             camera_id: camera.rtsps_streams
             for camera_id, camera in pb.cameras.items()
@@ -5785,9 +5822,9 @@ class ProtectApiClient(BaseApiClient):
         ]
 
         # Capture any public-WS frame that lands while the snapshot is being
-        # fetched/applied so it can be replayed onto the fresh cache below,
-        # instead of being merged into (or dropped by) the about-to-be-replaced
-        # objects. The prime lock guarantees this prime is the only one.
+        # fetched/applied so it can be replayed after the merge below, instead
+        # of being overwritten by the older fetched payload. The prime lock
+        # guarantees this prime is the only one.
         self._prime_ws_buffer = []
         # Live and replayed frames land on the same snapshot this fetch is
         # merging into, so both must be able to preempt the diff below.
@@ -5812,6 +5849,8 @@ class ProtectApiClient(BaseApiClient):
     ) -> None:
         """Run the ``update_public`` fetch/apply/announce sequence for ``pb``."""
         diffs: list[FetchDiff] = []
+        merged: list[PublicIdentifiedModel] = []
+        held_sensors: frozenset[str] = frozenset()
         store_changes: list[PublicStoreChange] = []
         store_writes = dict(self._public_store_writes)
         try:
@@ -5854,9 +5893,12 @@ class ProtectApiClient(BaseApiClient):
             # between writes, so a concurrent public-WS frame cannot interleave
             # a torn state. Tolerated-missing endpoints' devices keep their prior
             # data.
-            diffs, store_changes = self._apply_public_fetch_results(
+            diffs, merged, store_changes = self._apply_public_fetch_results(
                 pb, endpoints, results, store_writes
             )
+            # Read now: priming the streams below can release a held sensor,
+            # whose ``add`` carries the full state.
+            held_sensors = frozenset(self._sensor_add_pending)
             # Re-derive the siren deadlines in the same await-free window the
             # merge ran in: a timer armed for a superseded run must not outlive
             # the status it was derived from.
@@ -5884,6 +5926,7 @@ class ProtectApiClient(BaseApiClient):
         if was_primed:
             self._settle_pending_sensors(pb, seen)
             self._emit_public_fetch_diffs(pb, diffs, seen)
+            self._emit_public_fetch_updates(pb, merged, seen, held_sensors)
 
     def _apply_public_fetch_results(
         self,
@@ -5891,9 +5934,14 @@ class ProtectApiClient(BaseApiClient):
         endpoints: list[tuple[Any, str, str]],
         results: list[Any],
         store_writes: dict[PublicStoreName, int],
-    ) -> tuple[list[FetchDiff], list[PublicStoreChange]]:
-        """Apply the classified ``update_public`` fetch results to ``pb``."""
+    ) -> tuple[list[FetchDiff], list[PublicIdentifiedModel], list[PublicStoreChange]]:
+        """
+        Apply the classified ``update_public`` fetch results to ``pb``.
+
+        Also returns a pre-merge copy of every cached object a result merged into.
+        """
         diffs: list[FetchDiff] = []
+        merged: list[PublicIdentifiedModel] = []
         store_changes: list[PublicStoreChange] = []
         link_station_results: list[list[LinkStation] | BaseException] = []
         for (_, _label, attr), result in zip(endpoints, results, strict=True):
@@ -5908,15 +5956,21 @@ class ProtectApiClient(BaseApiClient):
             elif isinstance(result, BaseException):
                 continue
             elif attr == "nvr":
-                pb.nvr = result
+                if pb.nvr is not None and pb.nvr.id == result.id:
+                    merged.append(pb.nvr.model_copy())
+                    pb.nvr._apply_from_response(result)
+                else:
+                    pb.nvr = result
             else:
                 diffs.append(pb.apply_fetch_result(attr, result))
-        merged = _merge_link_station_results(
+        link_stations = _merge_link_station_results(
             link_station_results, pb.link_stations.values()
         )
-        if merged is not None:
-            diffs.append(pb.apply_fetch_result("link_stations", merged))
-        return diffs, store_changes
+        if link_stations is not None:
+            diffs.append(pb.apply_fetch_result("link_stations", link_stations))
+        for diff in diffs:
+            merged.extend(diff.merged)
+        return diffs, merged, store_changes
 
     def _apply_fetched_public_store(
         self,
@@ -6001,6 +6055,33 @@ class ProtectApiClient(BaseApiClient):
                 if obj.id not in store:
                     self._emit_public_membership_frame(pb, WSAction.REMOVE, obj, seen)
 
+    def _emit_public_fetch_updates(
+        self,
+        pb: PublicBootstrap,
+        merged: list[PublicIdentifiedModel],
+        seen: set[tuple[ModelType, str]],
+        held_sensors: frozenset[str],
+    ) -> None:
+        """Announce the merged devices and NVR an ``update_public`` refresh changed."""
+        # Compared at emit time: a frame replayed after the merge must not
+        # leave ``changed_data`` older than ``new_obj``.
+        for previous in merged:
+            model = cast("ModelType", previous.model)
+            current = pb.nvr if model is ModelType.NVR else pb.get(model, previous.id)
+            if (
+                current is None
+                or current.id != previous.id
+                or (model, previous.id) in seen
+                or (model is ModelType.SENSOR and previous.id in held_sensors)
+                or self._devices_ws_filtered_out(model)
+            ):
+                continue
+            frame = _public_update_frame(
+                model, cast("PublicIdentifiedModel", current), previous
+            )
+            if frame is not None:
+                self.emit_devices_message(frame)
+
     def _emit_public_membership_frame(
         self,
         pb: PublicBootstrap,
@@ -6036,9 +6117,9 @@ class ProtectApiClient(BaseApiClient):
         """
         Populate each camera's ``rtsps_streams`` after an ``update_public`` fetch.
 
-        Runs after the pre-re-parse streams were carried forward by id and
-        fetches streams for the genuinely-missing connected cameras under a
-        bounded concurrency
+        Runs after the streams of cameras an ``add`` frame replaced during the
+        fetch were carried forward by id, and fetches streams for the
+        genuinely-missing connected cameras under a bounded concurrency
         semaphore. Each fetch is bounded by ``RTSPS_PRIME_TIMEOUT`` and retried
         ``RTSPS_PRIME_RETRIES`` times on transient failure. Best-effort per
         camera: one slow/unreachable camera cannot abort the prime, and the
