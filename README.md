@@ -206,7 +206,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-In this mode the private entry points (`update()`, `authenticate()`, `get_bootstrap()`) raise `PublicOnlyModeError`. A rejected key raises `NotAuthorized` on HTTP calls and turns the websockets to `WebsocketState.AUTH_FAILED`.
+In this mode the private entry points (`update()`, `authenticate()`, `get_bootstrap()`) raise `PublicOnlyModeError`. A rejected key raises `NotAuthorized` on HTTP calls (a 403, a key without the permission for one endpoint, raises its subclass `PermissionDenied`) and turns the websockets to `WebsocketState.AUTH_FAILED`.
 
 For features that still need the private API, pass the local user as well and call both `update()` and `update_public()`:
 

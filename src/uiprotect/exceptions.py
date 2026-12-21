@@ -55,6 +55,10 @@ class NotAuthorized(PermissionError, BadRequest):
     """Wrong username, password or permission error."""
 
 
+class PermissionDenied(NotAuthorized):
+    """The console answered 403."""
+
+
 class GlobalAlarmManagerError(BadRequest):
     """Operation not available when global alarm manager is enabled."""
 

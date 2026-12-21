@@ -20,6 +20,7 @@ from .exceptions import (
     Invalid,
     NotAuthorized,
     NvrError,
+    PermissionDenied,
     PublicOnlyModeError,
 )
 from .utils import (
@@ -42,6 +43,7 @@ __all__ = [
     "Invalid",
     "NotAuthorized",
     "NvrError",
+    "PermissionDenied",
     "ProtectApiClient",
     "ProtectDeviceChange",
     "ProtectEvent",

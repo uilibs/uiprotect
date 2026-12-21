@@ -297,7 +297,9 @@ only an API key and no private credentials —
 raise `PublicOnlyModeError`; only the Public Integration API surface is
 available (`update_public`, `subscribe_events`, `subscribe_devices`, the
 `*_public` getters/setters, `get_meta_info`). A revoked/invalid/missing
-key surfaces as `NotAuthorized` across REST and the public websockets.
+key surfaces as `NotAuthorized` across REST and the public websockets;
+a 403 (the key lacks the permission for one endpoint) raises its
+subclass `PermissionDenied`.
 `MetaInfo.version` parses `applicationVersion` into a `Version`
 comparable to the private `NVR.version` min-version gate. API-key
 _provisioning_ (`create_api_key`) is private-API and out of scope for
