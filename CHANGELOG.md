@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.3 (2026-12-21)
+
+### Bug fixes
+
+
+- Skip an endpoint the api key has no permission for ([`1b999a0`](https://github.com/uilibs/uiprotect/commit/1b999a0ba19426f01982cdddc118645ecbf511ee))
+
+
 ## v25.9.2 (2026-12-16)
 
 ### Bug fixes
