@@ -87,7 +87,7 @@ Ready to contribute? Here's how to set yourself up for local development.
 
    Note: PRs are squash-merged, so the **pull request title** is what lands on `main` and must follow [the conventional commits](https://www.conventionalcommits.org). We run [`amannn/action-semantic-pull-request`](https://github.com/amannn/action-semantic-pull-request) on CI to validate the PR title. Per-commit messages on the PR branch are not linted.
 
-8. Submit a pull request through the GitHub website or using the GitHub CLI (if you have it installed):
+8. If a maintainer asked you for a pull request, submit it through the GitHub website or using the GitHub CLI (if you have it installed):
 
    ```shell
    $ gh pr create --fill
