@@ -408,7 +408,8 @@ fetch, or if
 cached data, logs one warning, and is retried on the next turn. The recovery is
 logged once. An endpoint the firmware does not expose (`BadRequest`) is logged
 at debug level only. On consoles without UniFi Identity, `NotAuthorized` from
-`ulp-users` is expected and also logged at debug level.
+`ulp-users` is expected and also logged at debug level, as is `NotAuthorized`
+from `arm-profiles` for a key whose account lacks Alarm Manager access.
 
 `close_session()`, `close_public_api_session()` and `async_disconnect_ws()` all
 stop the timer. An `update_public()` still running when one of them is called,

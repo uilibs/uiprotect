@@ -284,7 +284,9 @@ def _log_or_raise(
     if isinstance(exc, NotAuthorized):
         if tolerate_not_authorized:
             _LOGGER.debug(
-                "%s endpoint not authorized (feature disabled?): %s", label, exc
+                "%s endpoint not authorized (feature disabled or no access?): %s",
+                label,
+                exc,
             )
             return
         raise exc
@@ -383,7 +385,9 @@ class _PublicRefreshJob(NamedTuple):
 # skips the ``external_arm_profiles`` turn unless the cached NVR reports the
 # external alarm manager; ``update_public`` empties that store otherwise.
 _PUBLIC_REFRESH_JOBS = (
-    _PublicRefreshJob("arm_profiles", "_fetch_arm_profiles", "arm-profiles", False),
+    # A key whose account lacks Alarm Manager access gets 403 on arm-profiles
+    # while every other endpoint answers.
+    _PublicRefreshJob("arm_profiles", "_fetch_arm_profiles", "arm-profiles", True),
     _PublicRefreshJob("ulp_users", "get_ulp_users_public", "ulp-users", True),
     _PublicRefreshJob("liveviews", "_fetch_liveviews", "liveviews", False),
     _PublicRefreshJob(
@@ -392,6 +396,9 @@ _PUBLIC_REFRESH_JOBS = (
         "external-arm-profiles",
         True,
     ),
+)
+_NOT_AUTHORIZED_TOLERATED_LABELS = frozenset(
+    job.label for job in _PUBLIC_REFRESH_JOBS if job.tolerate_not_authorized
 )
 _PUBLIC_STORE_ATTRS: frozenset[str] = frozenset(get_args(PublicStoreName))
 
@@ -5683,7 +5690,7 @@ class ProtectApiClient(BaseApiClient):
         except NotAuthorized as err:
             if job.tolerate_not_authorized:
                 _LOGGER.debug(
-                    "%s endpoint not authorized (feature disabled?): %s",
+                    "%s endpoint not authorized (feature disabled or no access?): %s",
                     job.label,
                     err,
                 )
@@ -5817,7 +5824,10 @@ class ProtectApiClient(BaseApiClient):
                     _log_external_arm_profiles_failure(result)
                 else:
                     _log_or_raise(
-                        label, result, tolerate_not_authorized=label == "ulp-users"
+                        label,
+                        result,
+                        tolerate_not_authorized=label
+                        in _NOT_AUTHORIZED_TOLERATED_LABELS,
                     )
             # A missing endpoint (``BadRequest``) is a stable capability gap;
             # only a transient failure leaves the store stale.

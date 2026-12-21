@@ -1624,6 +1624,33 @@ async def test_update_public_tolerates_ulp_users_disabled(
 
 
 @pytest.mark.asyncio()
+async def test_update_public_tolerates_arm_profiles_not_authorized(
+    protect_client: ProtectApiClient,
+) -> None:
+    _mock_update_public_endpoints(
+        protect_client,
+        _fetch_arm_profiles=AsyncMock(side_effect=NotAuthorized("no alarm")),
+    )
+
+    pb = await protect_client.update_public()
+    assert pb.arm_profiles == {}
+    assert pb.nvr is not None
+
+
+@pytest.mark.asyncio()
+async def test_update_public_raises_liveviews_not_authorized(
+    protect_client: ProtectApiClient,
+) -> None:
+    _mock_update_public_endpoints(
+        protect_client,
+        _fetch_liveviews=AsyncMock(side_effect=NotAuthorized("revoked")),
+    )
+
+    with pytest.raises(NotAuthorized):
+        await protect_client.update_public()
+
+
+@pytest.mark.asyncio()
 async def test_update_public_tolerates_missing_endpoints(
     protect_client: ProtectApiClient,
 ) -> None:

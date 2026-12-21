@@ -634,13 +634,13 @@ async def test_close_public_api_session_cancels_resync_follow_up(
 
 
 def _fail_then_recover(
-    exc: BaseException,
+    fetch: str, exc: BaseException
 ) -> Callable[[ProtectApiClient], Awaitable[None]]:
     async def _run(client: ProtectApiClient) -> None:
-        client._fetch_arm_profiles = AsyncMock(side_effect=exc)
+        setattr(client, fetch, AsyncMock(side_effect=exc))
         for _ in range(2 * len(_PUBLIC_REFRESH_JOBS)):
             await _tick(client)
-        client._fetch_arm_profiles = AsyncMock(return_value=[])
+        setattr(client, fetch, AsyncMock(return_value=[]))
         for _ in range(2 * len(_PUBLIC_REFRESH_JOBS) - 1):
             await _tick(client)
 
@@ -649,27 +649,29 @@ def _fail_then_recover(
 
 @pytest.mark.asyncio()
 @pytest.mark.parametrize(
-    ("exc", "traceback"),
+    ("fetch", "label", "exc", "traceback"),
     [
-        (NvrError("down"), False),
-        (NotAuthorized("revoked"), False),
-        (ValueError("bad payload"), True),
+        ("_fetch_arm_profiles", "arm-profiles", NvrError("down"), False),
+        ("_fetch_arm_profiles", "arm-profiles", ValueError("bad payload"), True),
+        ("_fetch_liveviews", "liveviews", NotAuthorized("revoked"), False),
     ],
 )
 async def test_failure_warns_once_and_recovery_logs_once(
     client: ProtectApiClient,
     caplog: pytest.LogCaptureFixture,
+    fetch: str,
+    label: str,
     exc: Exception,
     traceback: bool,
 ) -> None:
     await client.update_public()
     with caplog.at_level(logging.DEBUG, logger="uiprotect.api"):
-        await _fail_then_recover(exc)(client)
+        await _fail_then_recover(fetch, exc)(client)
 
     warnings = [
         r
         for r in caplog.records
-        if r.levelno == logging.WARNING and "arm-profiles" in r.getMessage()
+        if r.levelno == logging.WARNING and label in r.getMessage()
     ]
     assert len(warnings) == 1
     assert bool(warnings[0].exc_info) is traceback
@@ -710,6 +712,22 @@ async def test_ulp_users_not_authorized_is_tolerated(
     assert "not authorized" in caplog.text
     assert list(client.public_bootstrap.ulp_users) == ["ulp-1"]
     assert "ulp-users" not in client._public_refresh_failing
+
+
+@pytest.mark.asyncio()
+async def test_arm_profiles_not_authorized_is_tolerated(
+    client: ProtectApiClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    await client.update_public()
+    client.public_bootstrap.arm_profiles[PROFILE_ID] = _profile(client)
+    client._fetch_arm_profiles = AsyncMock(side_effect=NotAuthorized("no alarm"))
+    with caplog.at_level(logging.DEBUG, logger="uiprotect.api"):
+        assert await _tick(client) == "arm_profiles"
+
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "not authorized" in caplog.text
+    assert list(client.public_bootstrap.arm_profiles) == [PROFILE_ID]
+    assert "arm-profiles" not in client._public_refresh_failing
 
 
 @pytest.mark.asyncio()
