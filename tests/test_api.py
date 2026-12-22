@@ -3072,6 +3072,38 @@ async def test_cancel_rtsps_refresh_cancels_in_flight_for_camera():
 
 
 @pytest.mark.asyncio
+async def test_cancelled_rtsps_refresh_keeps_replacement_entry():
+    """A cancelled refresh finishing late leaves its replacement registered."""
+    client = _rtsps_client()
+    client._public_bootstrap = PublicBootstrap()
+    _seed_rtsps_camera(client, "cam1", RTSPSStreams(high="rtsps://example.com/high"))
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _fake_get(camera_id: str) -> None:
+        started.set()
+        await release.wait()
+
+    client.get_camera_rtsps_streams = _fake_get  # type: ignore[method-assign]
+    client._schedule_rtsps_refresh("cam1")
+    await started.wait()
+    first = client._rtsps_refresh_tasks["cam1"]
+
+    client._cancel_rtsps_refresh("cam1")
+    client._schedule_rtsps_refresh("cam1")
+    second = client._rtsps_refresh_tasks["cam1"]
+    await asyncio.gather(first, return_exceptions=True)
+
+    assert first.cancelled()
+    assert client._rtsps_refresh_tasks["cam1"] is second
+
+    await client._cancel_background_tasks()
+
+    assert second.cancelled()
+    assert client._rtsps_refresh_tasks == {}
+
+
+@pytest.mark.asyncio
 async def test_cancel_rtsps_refresh_no_pending_task_is_noop():
     """Cancelling a camera with no pending refresh does nothing."""
     client = _rtsps_client()

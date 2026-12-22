@@ -3378,7 +3378,8 @@ class ProtectApiClient(BaseApiClient):
                 if streams != initial:
                     self.emit_devices_message(self._build_rtsps_update(camera, streams))
         finally:
-            self._rtsps_refresh_tasks.pop(camera_id, None)
+            if self._rtsps_refresh_tasks.get(camera_id) is asyncio.current_task():
+                del self._rtsps_refresh_tasks[camera_id]
 
     @staticmethod
     def _build_rtsps_update(
