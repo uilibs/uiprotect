@@ -447,7 +447,7 @@ async def test_update_respects_model_filter(protect_client: ProtectApiClient) ->
 async def test_streams_survive_refetch_and_stay_out_of_changed_data(
     protect_client: ProtectApiClient,
 ) -> None:
-    """Streams primed by a refetch are kept and never named in ``changed_data``."""
+    """Streams primed by a refetch are kept and announced apart from the merge."""
     client = protect_client
     client.get_camera_rtsps_streams = AsyncMock(return_value=None)  # type: ignore[method-assign]
     await _prime(
@@ -467,7 +467,8 @@ async def test_streams_survive_refetch_and_stay_out_of_changed_data(
 
     assert camera.rtsps_streams is STREAMS
     assert [msg.changed_data for msg in captured] == [
-        {"modelKey": "camera", "id": CAMERA_ID, "micVolume": 5}
+        {"modelKey": "camera", "id": CAMERA_ID, "micVolume": 5},
+        {"modelKey": "camera", "id": CAMERA_ID, "rtsps_streams": STREAMS.unifi_dict()},
     ]
 
     seen: list[RTSPSStreams | None] = []
