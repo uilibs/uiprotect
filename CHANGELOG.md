@@ -1,5 +1,19 @@
 # Changelog
 
+## v25.9.4 (2026-12-22)
+
+### Bug fixes
+
+
+- Merge update_public refetches into the cached objects ([`a7aedf7`](https://github.com/uilibs/uiprotect/commit/a7aedf7622eef590279530bd09059d0056e37125))
+
+
+### Documentation
+
+
+- Say pull requests are created by the repository bot from issues ([`64af357`](https://github.com/uilibs/uiprotect/commit/64af357c9debb1dbcfd402d4879d80bccf8240ee))
+
+
 ## v25.9.3 (2026-12-21)
 
 ### Bug fixes
