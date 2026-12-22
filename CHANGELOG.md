@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.9 (2026-12-22)
+
+### Bug fixes
+
+
+- Start no background work from frames replayed after a close ([`56f79ee`](https://github.com/uilibs/uiprotect/commit/56f79ee4ce47218f4d2885f1a7a6a7b84af36d6b))
+
+
 ## v25.9.8 (2026-12-22)
 
 ### Bug fixes
