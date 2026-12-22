@@ -511,8 +511,16 @@ class PublicIdentifiedModel(ProtectModelWithId):
         return self.name or self.type or ""
 
     def _apply_from_response(self, response: Self) -> None:
+        """Merge a PATCH response and protect this object from a running refresh."""
+        self._merge_from_response(response)
+        if self._api is not None:
+            self._api._record_public_write(self)
+
+    def _merge_from_response(
+        self, response: Self, keep: frozenset[str] = frozenset()
+    ) -> None:
         """
-        Merge a fetched or PATCH-response model into this instance in place.
+        Merge a fetched model into this instance in place, except ``keep``.
 
         Copies the fields set on ``response`` unvalidated, defaults included;
         a required field it lacks keeps its cached value. Private attributes
@@ -520,7 +528,7 @@ class PublicIdentifiedModel(ProtectModelWithId):
         """
         # Lock-free: no ``await``, so atomic for the event loop. Setters hold
         # the non-reentrant ``_update_sync.lock`` around this call.
-        skip = type(self)._WRITE_THROUGH_SKIP
+        skip = type(self)._WRITE_THROUGH_SKIP | keep
         fields = type(self).model_fields
         for name, value in response.__dict__.items():
             if name in fields and name not in skip:
@@ -591,6 +599,10 @@ class PublicCamera(PublicDeviceModel):
     # ``None`` rather than mutating the dict in place, so a snapshot already
     # captured by the events-WS diff stays a distinct object from the rebuild.
     _detection_state_cache: dict[str, bool] | None = PrivateAttr(default=None)
+
+    # Raised by each stream delete: a stream fetch started before it must not
+    # write, since ``rtsps_streams`` can be ``None`` both before and after.
+    _rtsps_deletes: int = PrivateAttr(default=0)
 
     @classmethod
     def unifi_dict_to_dict(cls, data: dict[str, Any]) -> dict[str, Any]:

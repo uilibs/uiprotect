@@ -543,10 +543,6 @@ devices websocket applies.
 `get_viewer_public`, like the other public GET helpers, returns the response
 without touching `public_bootstrap.viewers` and emits no event.
 
-A public refresh (`update_public`) that started before the PATCH can finish
-after it and write the old liveview back into the cached viewer. It announces
-that with an `update` frame carrying `liveview`; the next refresh corrects it.
-
 ## Public vs. private API
 
 `uiprotect` can talk to UniFi Protect two ways, and is actively migrating

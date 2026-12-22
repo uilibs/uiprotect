@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import logging
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
@@ -394,7 +394,10 @@ class PublicBootstrap:
         return result
 
     def apply_fetch_result(
-        self, attr: str, objs: Sequence[ProtectModelWithId]
+        self,
+        attr: str,
+        objs: Sequence[ProtectModelWithId],
+        written: Mapping[str, PublicIdentifiedModel] | None = None,
     ) -> FetchDiff:
         """
         Merge fetched objects into ``self.<attr>`` without wholesale replace.
@@ -405,7 +408,8 @@ class PublicBootstrap:
         merged into the cached object, which keeps its identity, its private
         state (open detections) and the fields in ``_WRITE_THROUGH_SKIP``
         (streams); only ids the store lacks are inserted. IDs absent from
-        ``objs`` but present in the cache are removed.
+        ``objs`` but present in the cache are removed. A cached object that is
+        the one ``written`` holds for its id is neither merged nor removed.
 
         The returned :class:`FetchDiff` reports which ids the merge added,
         which objects it dropped and a pre-merge copy of each merged object,
@@ -414,9 +418,16 @@ class PublicBootstrap:
         """
         store = cast("dict[str, PublicIdentifiedModel]", getattr(self, attr))
         fetched_ids = {obj.id for obj in objs}
-        # Remove objects no longer reported by the API.
+        written = written or {}
+        # Remove objects no longer reported by the API; a written one may have
+        # been created after the fetch.
         removed: list[ProtectModelWithId] = [
-            store.pop(stale) for stale in [k for k in store if k not in fetched_ids]
+            store.pop(stale)
+            for stale in [
+                k
+                for k, cached in store.items()
+                if k not in fetched_ids and written.get(k) is not cached
+            ]
         ]
         added_ids: list[str] = []
         merged: list[PublicIdentifiedModel] = []
@@ -427,8 +438,10 @@ class PublicBootstrap:
                 added_ids.append(obj.id)
                 store[obj.id] = obj
                 continue
+            if written.get(obj.id) is cached:
+                continue
             merged.append(cached.model_copy())
-            cached._apply_from_response(obj)
+            cached._merge_from_response(obj)
         return FetchDiff(attr, added_ids, removed, merged)
 
     def apply_store(
@@ -921,7 +934,7 @@ class PublicBootstrap:
             # Merge so state the frame does not carry (``rtsps_streams``,
             # open detections) survives and held references keep updating.
             old_copy = old.model_copy()
-            old._apply_from_response(cast("PublicIdentifiedModel", new))
+            old._merge_from_response(cast("PublicIdentifiedModel", new))
             return old, old_copy
         slot.put(item["id"], new)
         return new, old
