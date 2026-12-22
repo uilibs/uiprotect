@@ -382,6 +382,11 @@ def _public_wire_fields(obj: PublicIdentifiedModel) -> dict[str, Any]:
     )
 
 
+def _needs_rtsps_prime(camera: PublicCamera) -> bool:
+    """Return whether ``update_public`` fetches the camera's RTSPS streams."""
+    return camera.rtsps_streams is None and camera.state is DeviceState.CONNECTED
+
+
 def _public_update_frame(
     model: ModelType, obj: PublicIdentifiedModel, previous: PublicIdentifiedModel
 ) -> WSSubscriptionMessage | None:
@@ -5584,6 +5589,13 @@ class ProtectApiClient(BaseApiClient):
         and ULP users get no synthetic frames; their changes go to
         :meth:`subscribe_public_store_changes`.
 
+        These frames go out before the RTSPS streams load, so a cancelled call
+        still announces them. A new connected camera without streams is the
+        exception: its ``add`` follows its own stream request (or the
+        cancellation), carrying the streams when they loaded. Streams loaded
+        for a cached camera, or for one a wire ``add`` already announced,
+        follow in an ``rtsps_streams`` ``update``.
+
         Concurrent calls are serialized: an overlapping prime could otherwise
         apply an older snapshot over a newer one (and over live WS merges in
         between). Each caller returns the then-current bootstrap.
@@ -5884,8 +5896,8 @@ class ProtectApiClient(BaseApiClient):
             diffs, merged, store_changes = self._apply_public_fetch_results(
                 pb, endpoints, results, store_writes
             )
-            # Read now: priming the streams below can release a held sensor,
-            # whose ``add`` carries the full state.
+            # Read before the replay below: a replayed frame can release a held
+            # sensor, whose ``add`` carries the full state.
             held_sensors = frozenset(self._sensor_add_pending)
             # Re-derive the siren deadlines in the same await-free window the
             # merge ran in: a timer armed for a superseded run must not outlive
@@ -5905,11 +5917,14 @@ class ProtectApiClient(BaseApiClient):
 
         for change in store_changes:
             self._emit_public_store_change(change)
-        await self._prime_rtsps_streams(pb)
+        # Announced before the stream prime awaits, so a slow camera or a
+        # cancellation cannot hold back or drop what the merge changed.
+        held_adds: dict[str, PublicCamera] = {}
         if was_primed:
             self._settle_pending_sensors(pb, seen)
-            self._emit_public_fetch_diffs(pb, diffs, seen)
+            held_adds = self._emit_public_fetch_diffs(pb, diffs, seen)
             self._emit_public_fetch_updates(pb, merged, seen, held_sensors)
+        await self._prime_rtsps_streams(pb, seen, held_adds, announce=was_primed)
 
     def _apply_public_fetch_results(
         self,
@@ -6017,26 +6032,33 @@ class ProtectApiClient(BaseApiClient):
         pb: PublicBootstrap,
         diffs: list[FetchDiff],
         seen: set[tuple[ModelType, str]],
-    ) -> None:
+    ) -> dict[str, PublicCamera]:
         """
         Announce the devices an ``update_public`` refresh added or removed.
 
         A device that appears or disappears while the devices websocket is
         down produces no wire frame, so the reconnect resync is the only place
         subscribers can learn about it. Emitting here — after the whole batch
-        has merged and the RTSPS prime has run — means a subscriber reacting
-        to the frame already sees a consistent bootstrap.
+        has merged — means a subscriber reacting to the frame already sees a
+        consistent bootstrap. Returns the added cameras whose ``add`` waits for
+        their RTSPS streams instead.
         """
+        held_adds: dict[str, PublicCamera] = {}
         for diff in diffs:
             store = cast("dict[str, ProtectModelWithId]", getattr(pb, diff.attr))
             for obj_id in diff.added_ids:
                 # Re-read: a WS frame arriving during the fetch may have
                 # removed the object again since the merge.
-                if (obj := store.get(obj_id)) is not None:
+                if (obj := store.get(obj_id)) is None:
+                    continue
+                if isinstance(obj, PublicCamera) and _needs_rtsps_prime(obj):
+                    held_adds[obj_id] = obj
+                else:
                     self._emit_public_membership_frame(pb, WSAction.ADD, obj, seen)
             for obj in diff.removed:
                 if obj.id not in store:
                     self._emit_public_membership_frame(pb, WSAction.REMOVE, obj, seen)
+        return held_adds
 
     def _emit_public_fetch_updates(
         self,
@@ -6096,68 +6118,88 @@ class ProtectApiClient(BaseApiClient):
             )
         )
 
-    async def _prime_rtsps_streams(self, pb: PublicBootstrap) -> None:
+    async def _prime_rtsps_streams(
+        self,
+        pb: PublicBootstrap,
+        seen: set[tuple[ModelType, str]],
+        held_adds: dict[str, PublicCamera],
+        *,
+        announce: bool,
+    ) -> None:
         """
         Populate each camera's ``rtsps_streams`` after an ``update_public`` fetch.
 
         Fetches streams for the connected cameras that have none (new, or
         removed and added again) under a bounded concurrency semaphore; a
-        merge or an ``add`` frame for a cached camera keeps its streams. Each fetch is bounded by ``RTSPS_PRIME_TIMEOUT`` and retried
+        merge or an ``add`` frame for a cached camera keeps its streams. Each
+        fetch is bounded by ``RTSPS_PRIME_TIMEOUT`` and retried
         ``RTSPS_PRIME_RETRIES`` times on transient failure. Best-effort per
         camera: one slow/unreachable camera cannot abort the prime, and the
         cameras that still fail are aggregated into a single ``WARNING`` so the
         failure mode is diagnosable in the field. Disconnected cameras are
         skipped — they yield no usable stream, only a per-camera timeout.
+
+        With ``announce``, each camera is announced once its own fetch ends:
+        a camera in ``held_adds`` gets its ``add`` (with or without streams,
+        also on cancellation), and streams this fetch wrote get an
+        ``rtsps_streams`` update.
         """
         to_prime = [
-            camera
-            for camera in pb.cameras.values()
-            if camera.rtsps_streams is None and camera.state is DeviceState.CONNECTED
+            camera for camera in pb.cameras.values() if _needs_rtsps_prime(camera)
         ]
-        if not to_prime:
-            return
-
         semaphore = asyncio.Semaphore(RTSPS_PRIME_CONCURRENCY)
 
         async def _prime_one(camera: PublicCamera) -> str | None:
-            async with semaphore:
-                streams: RTSPSStreams | None = None
-                for attempt in range(RTSPS_PRIME_RETRIES + 1):
-                    try:
-                        async with asyncio.timeout(RTSPS_PRIME_TIMEOUT):
-                            streams = await self.get_camera_rtsps_streams(camera.id)
-                        if streams is not None:
-                            break
-                        _LOGGER.debug(
-                            "Primed no RTSPS streams for camera %s (attempt %d/%d)",
-                            camera.id,
-                            attempt + 1,
-                            RTSPS_PRIME_RETRIES + 1,
-                        )
-                    except Exception:
-                        _LOGGER.debug(
-                            "Failed to prime RTSPS streams for camera %s "
-                            "(attempt %d/%d)",
-                            camera.id,
-                            attempt + 1,
-                            RTSPS_PRIME_RETRIES + 1,
-                            exc_info=True,
-                        )
-                else:
-                    return camera.id
-                # Only write if the camera is still the cached instance and
-                # still streamless — a concurrent write-through (create) or a
-                # remove/replace during the fetch await must not be clobbered or
-                # resurrected (mirrors the ``_refresh_camera_rtsps`` guard).
-                if (
-                    streams is not None
-                    and pb.cameras.get(camera.id) is camera
-                    and camera.rtsps_streams is None
-                ):
-                    camera.rtsps_streams = streams
-                return None
+            written: RTSPSStreams | None = None
+            try:
+                async with semaphore:
+                    streams: RTSPSStreams | None = None
+                    for attempt in range(RTSPS_PRIME_RETRIES + 1):
+                        try:
+                            async with asyncio.timeout(RTSPS_PRIME_TIMEOUT):
+                                streams = await self.get_camera_rtsps_streams(camera.id)
+                            if streams is not None:
+                                break
+                            _LOGGER.debug(
+                                "Primed no RTSPS streams for camera %s (attempt %d/%d)",
+                                camera.id,
+                                attempt + 1,
+                                RTSPS_PRIME_RETRIES + 1,
+                            )
+                        except Exception:
+                            _LOGGER.debug(
+                                "Failed to prime RTSPS streams for camera %s "
+                                "(attempt %d/%d)",
+                                camera.id,
+                                attempt + 1,
+                                RTSPS_PRIME_RETRIES + 1,
+                                exc_info=True,
+                            )
+                    else:
+                        return camera.id
+                    # Only write if the camera is still the cached instance and
+                    # still streamless — a concurrent write-through (create) or
+                    # a remove/replace during the fetch await must not be
+                    # clobbered or resurrected (mirrors the
+                    # ``_refresh_camera_rtsps`` guard).
+                    if (
+                        streams is not None
+                        and pb.cameras.get(camera.id) is camera
+                        and camera.rtsps_streams is None
+                    ):
+                        camera.rtsps_streams = written = streams
+                    return None
+            finally:
+                if announce:
+                    self._announce_primed_camera(pb, camera, written, held_adds, seen)
 
-        results = await asyncio.gather(*[_prime_one(camera) for camera in to_prime])
+        try:
+            results = await asyncio.gather(*[_prime_one(camera) for camera in to_prime])
+        finally:
+            # A task cancelled before its first step never runs its own
+            # ``finally``; its held ``add`` must still go out.
+            for camera in list(held_adds.values()):
+                self._announce_primed_camera(pb, camera, None, held_adds, seen)
         failed = [camera_id for camera_id in results if camera_id is not None]
         if failed:
             _LOGGER.warning(
@@ -6165,6 +6207,27 @@ class ProtectApiClient(BaseApiClient):
                 len(failed),
                 ", ".join(failed),
             )
+
+    def _announce_primed_camera(
+        self,
+        pb: PublicBootstrap,
+        camera: PublicCamera,
+        written: RTSPSStreams | None,
+        held_adds: dict[str, PublicCamera],
+        seen: set[tuple[ModelType, str]],
+    ) -> None:
+        """Emit a primed camera's held ``add``, or the streams its prime wrote."""
+        held = held_adds.pop(camera.id, None) is not None
+        if pb.cameras.get(camera.id) is not camera:
+            return
+        # A wire ``add`` that already announced the camera did not carry the
+        # streams, so they still need their own update.
+        if held and (ModelType.CAMERA, camera.id) not in seen:
+            self._emit_public_membership_frame(pb, WSAction.ADD, camera, seen)
+        elif written is not None and not self._devices_ws_filtered_out(
+            ModelType.CAMERA
+        ):
+            self.emit_devices_message(self._build_rtsps_update(camera, written))
 
     async def _external_arm_profile_action(
         self, profile_id: str, action: str

@@ -251,7 +251,12 @@ cached device or NVR whose fields changed, with `modelKey`, `id` and each
 changed wire field in `changed_data` (`new_obj` is the cached object, `old_obj`
 a copy from before the merge). They are delivered after the whole snapshot has
 merged so a subscriber reacting to a frame already sees a consistent
-bootstrap. `subscribe_devices` surfaces them as `DeviceChange.ADDED` /
+bootstrap, and before the RTSPS streams load, so one slow camera cannot hold
+them back and a cancelled `update_public()` cannot lose them. The one
+exception is a new connected camera without streams: its `add` waits for its
+own stream request, so `new_obj` already carries the streams. It is still sent
+if that request fails or `update_public()` is cancelled, and not at all if a
+frame removed the camera in the meantime. `subscribe_devices` surfaces them as `DeviceChange.ADDED` /
 `DeviceChange.REMOVED` / `DeviceChange.UPDATED`, exactly like live traffic, so
 consumers need no bookkeeping of their own. A device whose `add` or `remove`
 arrived on the wire during the refresh, and a sensor whose `add` is still held
@@ -478,11 +483,16 @@ is impossible:
   whole camera) or the client's own `delete_camera_rtsps_streams`.
 - **Observable.** A background prime/refresh that actually changes a camera's
   streams is announced: the client emits a synthetic devices-WS `update` for
-  that camera (`new_obj` is the refreshed camera) through the existing devices
-  subscription, so both `subscribe_devices_websocket` and typed
-  `subscribe_devices` consumers observe stream availability without polling.
-  A refresh that yields no change — an identity-guard backoff, a fetch failure,
-  or a re-fetch equal to the cached value — emits nothing.
+  that camera (`changed_data` carries `rtsps_streams`, `new_obj` is the
+  refreshed camera) through the existing devices subscription, so both
+  `subscribe_devices_websocket` and typed `subscribe_devices` consumers observe
+  stream availability without polling. Streams an `update_public()` refresh
+  primes for a cached camera are announced the same way, and so are those of a
+  new camera whose wire `add` already arrived during the refresh; any other new
+  camera gets them in its delayed `add`. A refresh that yields no change — an
+  identity-guard backoff, a fetch failure, or a re-fetch equal to the cached
+  value — emits nothing. `subscribed_models` filters these frames, and the
+  initial `update_public()` prime stays silent.
 
 ## Siren timed runs
 
