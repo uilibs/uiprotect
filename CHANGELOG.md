@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.8 (2026-12-22)
+
+### Bug fixes
+
+
+- Fetch an unknown device the devices websocket reports connected ([`661b2a9`](https://github.com/uilibs/uiprotect/commit/661b2a9e2930489d419e679426e4f0847de6215e))
+
+
 ## v25.9.7 (2026-12-22)
 
 ### Bug fixes
