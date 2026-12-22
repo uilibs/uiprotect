@@ -458,6 +458,20 @@ PUBLIC_RESYNC_RETRY_DELAYS = (10.0, 30.0, 60.0)
 # after its CONNECTED frame.
 SENSOR_FETCH_RETRY_DELAYS = (1.0, 2.0, 4.0)
 
+# Device families an unknown devices-WS ``update`` reporting CONNECTED is
+# fetched for by id. Sensors have their own fetch; bridges and link stations
+# (split over two endpoints) are not fetched.
+_DEVICE_FETCH_PATHS: dict[ModelType, str] = {
+    ModelType.CAMERA: "/v1/cameras",
+    ModelType.LIGHT: "/v1/lights",
+    ModelType.CHIME: "/v1/chimes",
+    ModelType.SIREN: "/v1/sirens",
+    ModelType.RELAY: "/v1/relays",
+    ModelType.FOB: "/v1/fobs",
+    ModelType.SPEAKER: "/v1/speakers",
+    ModelType.VIEWPORT: "/v1/viewers",
+}
+
 # WebSocket heartbeat (seconds) for the public integration WS connections. The
 # UniFi OS nginx reverse proxy closes an idle tunnel after ``proxy_read_timeout
 # 10m``; the quiet ``subscribe/devices`` channel only pushes on a ~10-minute
@@ -686,6 +700,12 @@ class BaseApiClient:
         self._sensor_fetch_failed: dict[str, str | None] = {}
         # Cached sensors whose devices-WS ``add`` is held until they are complete.
         self._sensor_add_pending: set[str] = set()
+        # Fetches of unknown devices the devices WS reports CONNECTED, kept
+        # until their response is handled.
+        self._device_fetch_tasks: dict[str, asyncio.Task[None]] = {}
+        # Devices whose fetch brought no device: no refetch until their
+        # ``state`` changes, a ``remove`` arrives or the devices WS reconnects.
+        self._device_fetch_failed: set[str] = set()
         # Proactive per-API-key pacer for the public path. Per-instance so
         # several consoles in one process never share a budget.
         self._public_rate_limiter = PublicApiRateLimiter()
@@ -891,9 +911,10 @@ class BaseApiClient:
         await self._cancel_update_task()
         await self._cancel_public_resync_task()
         await self._cancel_public_refresh()
+        # First: a fetched device starts stream requests and siren timers.
+        await self._cancel_sensor_fetch_tasks()
         await self._cancel_rtsps_refresh_tasks()
         await self._cancel_siren_off_tasks()
-        await self._cancel_sensor_fetch_tasks()
         await self._stop_talkback_streams()
         if self._session is not None:
             await self._session.close()
@@ -1005,11 +1026,30 @@ class BaseApiClient:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
+    def _cancel_device_fetch(self, device_id: str) -> None:
+        """Cancel a device fetch and forget its failure."""
+        self._device_fetch_failed.discard(device_id)
+        task = self._device_fetch_tasks.pop(device_id, None)
+        if task is not None:
+            task.cancel()
+
+    def _cancel_device_fetches(self) -> None:
+        """Cancel every device fetch and forget the failed ones."""
+        self._device_fetch_failed.clear()
+        tasks = list(self._device_fetch_tasks.values())
+        self._device_fetch_tasks.clear()
+        for task in tasks:
+            task.cancel()
+
     async def _cancel_sensor_fetch_tasks(self) -> None:
-        """Cancel and await every pending background sensor fetch."""
+        """Cancel and await every pending background sensor and device fetch."""
         self._sensor_fetch_failed.clear()
-        tasks = [task for task, _state in self._sensor_fetch_tasks.values()]
+        tasks = [
+            *(task for task, _state in self._sensor_fetch_tasks.values()),
+            *self._device_fetch_tasks.values(),
+        ]
         self._sensor_fetch_tasks.clear()
+        self._cancel_device_fetches()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -1793,9 +1833,7 @@ class ProtectApiClient(BaseApiClient):
     # applied, so an update landing in the prime window is never lost to the
     # snapshot replacing the cached objects. ``None`` outside a prime; primes
     # are serialized by ``_public_update_lock``, so exactly one prime owns it.
-    _prime_ws_buffer: (
-        list[tuple[Callable[[aiohttp.WSMessage], None], aiohttp.WSMessage]] | None
-    ) = None
+    _prime_ws_buffer: list[Callable[[], None]] | None = None
     # Devices whose add/remove a real WS frame already announced while
     # ``update_public`` was running, so the membership diff does not
     # announce the same change a second time. ``None`` outside a prime.
@@ -2178,7 +2216,7 @@ class ProtectApiClient(BaseApiClient):
             return
 
         if self._prime_ws_buffer is not None:
-            self._prime_ws_buffer.append((self._process_events_ws_message, msg))
+            self._prime_ws_buffer.append(partial(self._process_events_ws_message, msg))
             return
 
         try:
@@ -2245,11 +2283,19 @@ class ProtectApiClient(BaseApiClient):
             return
 
         if self._prime_ws_buffer is not None:
-            self._prime_ws_buffer.append((self._process_devices_ws_message, msg))
+            self._prime_ws_buffer.append(partial(self._process_devices_ws_message, msg))
             return
 
         try:
             data = orjson.loads(msg.data)
+        except Exception:
+            _LOGGER.exception("Error processing public API devices websocket message")
+            return
+        self._process_devices_ws_data(data)
+
+    def _process_devices_ws_data(self, data: Any) -> None:
+        """Apply and announce one decoded devices websocket frame."""
+        try:
             action_type = data.get("type")  # "update", "add", "remove"
             item = data.get("item", {})
             model_key = item.get("modelKey")
@@ -2810,7 +2856,10 @@ class ProtectApiClient(BaseApiClient):
         device new to the cache, one ``REMOVED`` per device that left it and
         one ``UPDATED`` per cached device or NVR whose fields changed.
         A new sensor without feature flags is announced once it is complete.
-        See :meth:`update_public` for the exact guarantee.
+        See :meth:`update_public` for the exact guarantee. A device whose
+        ``add`` was missed is fetched by id once an ``update`` reports it
+        ``CONNECTED``, and announced as ``ADDED``; a camera's streams follow
+        in an ``UPDATED``.
 
         The callback must not raise: an exception is caught and logged but
         otherwise swallowed. ``device_mac`` resolves with eventual consistency
@@ -3139,6 +3188,9 @@ class ProtectApiClient(BaseApiClient):
             if not self._devices_ws_has_been_connected:
                 self._devices_ws_has_been_connected = True
             elif self._public_bootstrap is not None:
+                # The resync covers the gap, and the state a fetch was started
+                # for may be outdated by now.
+                self._cancel_device_fetches()
                 # This reconnect's own resync covers the gap a pending retry
                 # would, so the two never both run.
                 self._cancel_public_resync_retry()
@@ -3633,6 +3685,103 @@ class ProtectApiClient(BaseApiClient):
         pending = self._sensor_fetch_tasks.pop(sensor_id, None)
         if pending is not None:
             pending[0].cancel()
+
+    def _sync_device_fetch(
+        self,
+        model_type: ModelType,
+        action_type: str,
+        item: dict[str, Any],
+        *,
+        unknown: bool,
+    ) -> None:
+        """Fetch an unknown device an ``update`` reports CONNECTED, or cancel it."""
+        if model_type not in _DEVICE_FETCH_PATHS:
+            return
+        device_id = item["id"]
+        state = item.get("state")
+        if action_type != "update" or state not in (None, DeviceState.CONNECTED):
+            self._cancel_device_fetch(device_id)
+            return
+        if (
+            state is None
+            or not unknown
+            or device_id in self._device_fetch_tasks
+            or device_id in self._device_fetch_failed
+        ):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # ``process_devices_ws_message`` may be driven from outside the loop.
+            _LOGGER.debug("No running event loop, device %s not fetched", device_id)
+            return
+        self._device_fetch_tasks[device_id] = loop.create_task(
+            self._fetch_unknown_device(model_type, device_id)
+        )
+
+    async def _fetch_unknown_device(
+        self, model_type: ModelType, device_id: str
+    ) -> None:
+        """Fetch an unknown CONNECTED device and handle it as its missed ``add``."""
+        task = cast("asyncio.Task[None]", asyncio.current_task())
+        data = await self._get_connected_device(model_type, device_id)
+        if data is None:
+            del self._device_fetch_tasks[device_id]
+            self._device_fetch_failed.add(device_id)
+            return
+        handle = partial(self._apply_fetched_device, model_type, device_id, task, data)
+        # The snapshot being applied may know the device by the time the
+        # buffered frames are replayed, so the response waits for them.
+        if self._prime_ws_buffer is not None:
+            self._prime_ws_buffer.append(handle)
+        else:
+            handle()
+
+    async def _get_connected_device(
+        self, model_type: ModelType, device_id: str
+    ) -> dict[str, Any] | None:
+        """Get a device's plain response once it reports CONNECTED, else ``None``."""
+        url = f"{_DEVICE_FETCH_PATHS[model_type]}/{device_id}"
+        # REST can lag the websocket: retry a failure or another state.
+        for delay in (0.0, *SENSOR_FETCH_RETRY_DELAYS):
+            await asyncio.sleep(delay)
+            try:
+                data = await self.api_request_obj(url, public_api=True)
+            except NotAuthorized as err:
+                _LOGGER.debug("Device %s not fetched: %s", device_id, err)
+                return None
+            except Exception as err:
+                _LOGGER.debug("Failed to fetch device %s: %s", device_id, err)
+            else:
+                if data.get("state") == DeviceState.CONNECTED:
+                    return data
+        _LOGGER.debug("Device %s not fetched as CONNECTED", device_id)
+        return None
+
+    def _apply_fetched_device(
+        self,
+        model_type: ModelType,
+        device_id: str,
+        task: asyncio.Task[None],
+        data: dict[str, Any],
+    ) -> None:
+        """Handle a fetched device like the devices-WS ``add`` that was missed."""
+        if self._device_fetch_tasks.get(device_id) is not task:
+            # A frame cancelled the fetch while the response was buffered.
+            return
+        del self._device_fetch_tasks[device_id]
+        pb = cast("PublicBootstrap", self._public_bootstrap)
+        key = {"id": device_id, "modelKey": model_type.value}
+        cached = pb.get(model_type, device_id)
+        if cached is None:
+            self._process_devices_ws_data({"type": "add", "item": {**data, **key}})
+            if pb.get(model_type, device_id) is None:
+                self._device_fetch_failed.add(device_id)
+        elif getattr(cached, "state", None) != DeviceState.CONNECTED:
+            # A real ``add``, a refresh or a write cached newer data than the
+            # response; only the state of a lagging refresh can be behind.
+            state = {"state": DeviceState.CONNECTED.value}
+            self._process_devices_ws_data({"type": "update", "item": {**key, **state}})
 
     def _reschedule_siren_offs(self, pb: PublicBootstrap) -> None:
         """Re-arm every siren expiry announcement against a freshly applied snapshot."""
@@ -5951,8 +6100,8 @@ class ProtectApiClient(BaseApiClient):
             # frames process live rather than re-queueing.
             replay = self._prime_ws_buffer or []
             self._prime_ws_buffer = None
-            for handler, msg in replay:
-                handler(msg)
+            for handler in replay:
+                handler()
 
         for change in store_changes:
             self._emit_public_store_change(change)
