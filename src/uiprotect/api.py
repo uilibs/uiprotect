@@ -1800,6 +1800,10 @@ class ProtectApiClient(BaseApiClient):
     # ``update_public`` was running, so the membership diff does not
     # announce the same change a second time. ``None`` outside a prime.
     _public_membership_seen: set[tuple[ModelType, str]] | None = None
+    # Cached objects the library wrote from a successful request while
+    # ``update_public`` was running, keyed by id; its fetch may predate the
+    # write, so it does not merge into them. ``None`` outside a prime.
+    _public_writes: dict[str, PublicIdentifiedModel] | None = None
 
     ignore_unadopted: bool
 
@@ -2358,6 +2362,16 @@ class ProtectApiClient(BaseApiClient):
             action_type == "add" and result.new_obj is not None
         ):
             seen.add((result.model_type, str(result.item.get("id", ""))))
+
+    def _record_public_write(self, obj: PublicIdentifiedModel) -> None:
+        """Keep a running ``update_public`` from merging into cached ``obj``."""
+        writes = self._public_writes
+        pb = self._public_bootstrap
+        if writes is None or pb is None or obj.model is None:
+            return
+        cached = pb.nvr if obj.model is ModelType.NVR else pb.get(obj.model, obj.id)
+        if cached is obj:
+            writes[obj.id] = obj
 
     def _hold_sensor_frame(self, action_type: str, result: DeviceWSResult) -> bool:
         """Return whether a sensor frame is withheld by the deferred ``add``."""
@@ -3295,6 +3309,7 @@ class ProtectApiClient(BaseApiClient):
         pb = self._public_bootstrap
         camera = pb.cameras.get(camera_id) if pb is not None else None
         initial = camera.rtsps_streams if camera is not None else None
+        deletes = camera._rtsps_deletes if camera is not None else 0
         try:
             streams = await self.get_camera_rtsps_streams(camera_id)
         except Exception:
@@ -3308,7 +3323,8 @@ class ProtectApiClient(BaseApiClient):
             # identity mismatch means a concurrent write landed mid-flight —
             # back off rather than resurrect (delete) or clobber (create) it.
             # The check and the write share no await, so they cannot race the
-            # eviction.
+            # eviction. A delete that leaves the field ``None`` replaces
+            # nothing, so the delete counter must be unchanged too.
             pb = self._public_bootstrap
             if (
                 streams is not None
@@ -3316,6 +3332,7 @@ class ProtectApiClient(BaseApiClient):
                 and camera is not None
                 and pb.cameras.get(camera_id) is camera
                 and camera.rtsps_streams is initial
+                and camera._rtsps_deletes == deletes
             ):
                 camera.rtsps_streams = streams
                 # The write is otherwise silent: no wire frame announces a
@@ -3866,6 +3883,8 @@ class ProtectApiClient(BaseApiClient):
         success = response is not None
         if success and self._public_bootstrap is not None:
             camera = self._public_bootstrap.cameras.get(camera_id)
+            if camera is not None:
+                camera._rtsps_deletes += 1
             cached = camera.rtsps_streams if camera is not None else None
             if camera is not None and cached is not None:
                 # Replace (never mutate in place) so every write to
@@ -4917,10 +4936,9 @@ class ProtectApiClient(BaseApiClient):
         data = await self.api_request_obj(
             url=f"/v1/bridges/{bridge_id}", public_api=True
         )
-        bridge = PublicBridge.from_unifi_dict(**data, api=self)
-        if self._public_bootstrap is not None:
-            self._public_bootstrap.bridges[bridge.id] = bridge
-        return bridge
+        return self._store_public_bridge(
+            PublicBridge.from_unifi_dict(**data, api=self), record=False
+        )
 
     async def update_bridge_public(
         self, bridge_id: str, *, name: str | None = None
@@ -4937,10 +4955,24 @@ class ProtectApiClient(BaseApiClient):
             json=body,
             public_api=True,
         )
-        bridge = PublicBridge.from_unifi_dict(**data, api=self)
-        if self._public_bootstrap is not None:
-            self._public_bootstrap.bridges[bridge.id] = bridge
-        return bridge
+        return self._store_public_bridge(
+            PublicBridge.from_unifi_dict(**data, api=self), record=True
+        )
+
+    def _store_public_bridge(
+        self, bridge: PublicBridge, *, record: bool
+    ) -> PublicBridge:
+        """Merge ``bridge`` into the cached one, or cache it; return the cached one."""
+        pb = self._public_bootstrap
+        if pb is None:
+            return bridge
+        if (cached := pb.bridges.get(bridge.id)) is None:
+            pb.bridges[bridge.id] = cached = bridge
+        else:
+            cached._merge_from_response(bridge)
+        if record:
+            self._record_public_write(cached)
+        return cached
 
     @public_get("/v1/viewers", items=PublicViewer)
     async def get_viewers_public(self) -> list[PublicViewer]:
@@ -4983,6 +5015,7 @@ class ProtectApiClient(BaseApiClient):
             return viewer
         if (cached := pb.viewers.get(viewer.id)) is None:
             pb.viewers[viewer.id] = cached = viewer
+            self._record_public_write(cached)
             changed_data = {"modelKey": ModelType.VIEWPORT.value, **data}
             message = WSSubscriptionMessage(
                 action=WSAction.ADD,
@@ -5275,11 +5308,10 @@ class ProtectApiClient(BaseApiClient):
             json={"armProfileId": profile_id},
             public_api=True,
         )
-        if (
-            self._public_bootstrap is not None
-            and self._public_bootstrap.arm_mode is not None
-        ):
-            self._public_bootstrap.arm_mode.arm_profile_id = profile_id
+        pb = self._public_bootstrap
+        if pb is not None and pb.nvr is not None and pb.nvr.arm_mode is not None:
+            pb.nvr.arm_mode.arm_profile_id = profile_id
+            self._record_public_write(pb.nvr)
 
     async def enable_arm_alarm_public(self) -> None:
         """Enable the arm alarm with the currently selected profile."""
@@ -5288,11 +5320,10 @@ class ProtectApiClient(BaseApiClient):
             method="post",
             public_api=True,
         )
-        if (
-            self._public_bootstrap is not None
-            and self._public_bootstrap.arm_mode is not None
-        ):
-            self._public_bootstrap.arm_mode.status = NvrArmModeStatus.ARMING
+        pb = self._public_bootstrap
+        if pb is not None and pb.nvr is not None and pb.nvr.arm_mode is not None:
+            pb.nvr.arm_mode.status = NvrArmModeStatus.ARMING
+            self._record_public_write(pb.nvr)
 
     async def disable_arm_alarm_public(self) -> None:
         """Disable the arm alarm."""
@@ -5301,11 +5332,10 @@ class ProtectApiClient(BaseApiClient):
             method="post",
             public_api=True,
         )
-        if (
-            self._public_bootstrap is not None
-            and self._public_bootstrap.arm_mode is not None
-        ):
-            self._public_bootstrap.arm_mode.status = NvrArmModeStatus.DISABLED
+        pb = self._public_bootstrap
+        if pb is not None and pb.nvr is not None and pb.nvr.arm_mode is not None:
+            pb.nvr.arm_mode.status = NvrArmModeStatus.DISABLED
+            self._record_public_write(pb.nvr)
 
     async def get_external_arm_profiles_public(self) -> list[ExternalArmProfile]:
         """Get all arm profiles of the external alarm manager (Protect 7.4+)."""
@@ -5589,6 +5619,13 @@ class ProtectApiClient(BaseApiClient):
         and ULP users get no synthetic frames; their changes go to
         :meth:`subscribe_public_store_changes`.
 
+        A cached device the library wrote from a successful request while
+        the call ran is neither merged nor removed, since the fetch may
+        predate the write, and gets no ``update``; the next call merges it
+        again. The NVR keeps only
+        the ``arm_mode`` the alarm methods wrote. Streams deleted for a camera
+        while its stream request ran are not written back.
+
         These frames go out before the RTSPS streams load, so a cancelled call
         still announces them. A new connected camera without streams is the
         exception: its ``add`` follows its own stream request (or the
@@ -5831,12 +5868,14 @@ class ProtectApiClient(BaseApiClient):
         # merging into, so both must be able to preempt the diff below.
         seen: set[tuple[ModelType, str]] = set()
         self._public_membership_seen = seen
+        self._public_writes = {}
         try:
             await self._fetch_and_apply_public_snapshot(
                 pb, endpoints, seen, was_primed=was_primed
             )
         finally:
             self._public_membership_seen = None
+            self._public_writes = None
         return pb
 
     async def _fetch_and_apply_public_snapshot(
@@ -5941,6 +5980,7 @@ class ProtectApiClient(BaseApiClient):
         diffs: list[FetchDiff] = []
         merged: list[PublicIdentifiedModel] = []
         store_changes: list[PublicStoreChange] = []
+        written = self._public_writes
         link_station_results: list[list[LinkStation] | BaseException] = []
         for (_, _label, attr), result in zip(endpoints, results, strict=True):
             if attr == "link_stations":
@@ -5956,16 +5996,22 @@ class ProtectApiClient(BaseApiClient):
             elif attr == "nvr":
                 if pb.nvr is not None and pb.nvr.id == result.id:
                     merged.append(pb.nvr.model_copy())
-                    pb.nvr._apply_from_response(result)
+                    # The alarm methods write only ``arm_mode``.
+                    keep = (
+                        frozenset({"arm_mode"})
+                        if written is not None and written.get(pb.nvr.id) is pb.nvr
+                        else frozenset()
+                    )
+                    pb.nvr._merge_from_response(result, keep)
                 else:
                     pb.nvr = result
             else:
-                diffs.append(pb.apply_fetch_result(attr, result))
+                diffs.append(pb.apply_fetch_result(attr, result, written))
         link_stations = _merge_link_station_results(
             link_station_results, pb.link_stations.values()
         )
         if link_stations is not None:
-            diffs.append(pb.apply_fetch_result("link_stations", link_stations))
+            diffs.append(pb.apply_fetch_result("link_stations", link_stations, written))
         for diff in diffs:
             merged.extend(diff.merged)
         return diffs, merged, store_changes
@@ -6153,6 +6199,7 @@ class ProtectApiClient(BaseApiClient):
             written: RTSPSStreams | None = None
             try:
                 async with semaphore:
+                    deletes = camera._rtsps_deletes
                     streams: RTSPSStreams | None = None
                     for attempt in range(RTSPS_PRIME_RETRIES + 1):
                         try:
@@ -6186,6 +6233,7 @@ class ProtectApiClient(BaseApiClient):
                         streams is not None
                         and pb.cameras.get(camera.id) is camera
                         and camera.rtsps_streams is None
+                        and camera._rtsps_deletes == deletes
                     ):
                         camera.rtsps_streams = written = streams
                     return None
