@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.12 (2026-12-22)
+
+### Bug fixes
+
+
+- Announce a device removed during update_public with its object ([`52f5e25`](https://github.com/uilibs/uiprotect/commit/52f5e253ed26c4a9c0a2bf722b1f332159fde509))
+
+
 ## v25.9.11 (2026-12-22)
 
 ### Bug fixes
