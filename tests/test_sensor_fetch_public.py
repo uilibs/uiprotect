@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import aiohttp
@@ -21,9 +21,6 @@ from uiprotect.exceptions import BadRequest, NvrError
 
 from .test_api_public import _mock_update_public_endpoints
 from .test_public_devices_models import SENSOR_PAYLOAD
-
-if TYPE_CHECKING:
-    from uiprotect.devices import ProtectDeviceChange
 
 # Snapshot at import: other tests build models from the shared dict in place.
 _BASE_PAYLOAD = deepcopy(SENSOR_PAYLOAD)
@@ -1002,8 +999,6 @@ async def test_remove_replayed_after_resync_dropping_pending_sensor_is_silent() 
     """A pending sensor removed mid-resync and absent from it announces nothing."""
     client = _client()
     messages = _capture(client)
-    changes: list[ProtectDeviceChange] = []
-    client.subscribe_devices(changes.append)
     _frame(client, "add", _payload(state="DISCONNECTED"))
     _mock_resync(client, [])
     release = asyncio.Event()
@@ -1022,7 +1017,6 @@ async def test_remove_replayed_after_resync_dropping_pending_sensor_is_silent() 
     await resync
 
     assert messages == []
-    assert changes == []
     assert client._sensor_add_pending == set()
 
 

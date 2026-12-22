@@ -411,6 +411,15 @@ def _public_update_frame(
     )
 
 
+def _with_dropped(
+    result: DeviceWSResult,
+    dropped: dict[tuple[ModelType | None, str], ProtectModelWithId],
+) -> DeviceWSResult:
+    """Give a replayed ``remove`` the device the running merge dropped."""
+    key = (result.model_type, str(result.item.get("id", "")))
+    return dataclasses.replace(result, old_obj=result.old_obj or dropped.get(key))
+
+
 def _sensor_flags_wire(sensor: PublicSensor) -> dict[str, Any]:
     """Return a sensor's ``featureFlags`` with only the present keys, as REST sends."""
     return {k: v for k, v in sensor.feature_flags.unifi_dict().items() if v is not None}
@@ -2241,8 +2250,8 @@ class ProtectApiClient(BaseApiClient):
                     results = self._public_bootstrap.process_devices_ws_messages(
                         self, data
                     )
-                if action_type == "remove" and self._public_dropped:
-                    results = self._with_dropped_objects(results)
+                if action_type == "remove" and (dropped := self._public_dropped):
+                    results = [_with_dropped(result, dropped) for result in results]
                 for result in results:
                     self._sync_device_fetch(
                         model_type,
@@ -2326,23 +2335,6 @@ class ProtectApiClient(BaseApiClient):
             action_type == "add" and result.new_obj is not None
         ):
             seen.add((result.model_type, str(result.item.get("id", ""))))
-
-    def _with_dropped_objects(
-        self, results: list[DeviceWSResult]
-    ) -> list[DeviceWSResult]:
-        """Give replayed ``remove`` results the device the running merge dropped."""
-        dropped = cast(
-            "dict[tuple[ModelType | None, str], ProtectModelWithId]",
-            self._public_dropped,
-        )
-        replaced: list[DeviceWSResult] = []
-        for result in results:
-            key = (result.model_type, str(result.item.get("id", "")))
-            if result.old_obj is None and (obj := dropped.get(key)) is not None:
-                replaced.append(dataclasses.replace(result, old_obj=obj))
-            else:
-                replaced.append(result)
-        return replaced
 
     def _record_public_write(self, obj: PublicIdentifiedModel) -> None:
         """Keep a running ``update_public`` from merging into cached ``obj``."""
