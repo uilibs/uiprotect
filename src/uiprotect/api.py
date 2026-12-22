@@ -45,6 +45,7 @@ from uiprotect.data.user import Keyring, Keyrings, UlpUser, UlpUsers
 from ._compat import cached_property
 from ._public_api import public_get, public_patch, public_post
 from ._rate_limit import PublicApiRateLimiter
+from ._subscribers import Subscribers
 from ._task_map import TaskMap
 from .data import (
     NVR,
@@ -1729,14 +1730,14 @@ class ProtectApiClient(BaseApiClient):
     _events_ws_subscribed_models: set[ModelType] | None
     _devices_ws_subscribed_models: set[ModelType] | None
     _ignore_stats: bool
-    _ws_subscriptions: list[Callable[[WSSubscriptionMessage], None]]
-    _events_ws_subscriptions: list[Callable[[WSSubscriptionMessage], None]]
-    _devices_ws_subscriptions: list[Callable[[WSSubscriptionMessage], None]]
-    _ws_state_subscriptions: list[Callable[[WebsocketState], None]]
-    _events_ws_state_subscriptions: list[Callable[[WebsocketState], None]]
-    _devices_ws_state_subscriptions: list[Callable[[WebsocketState], None]]
-    _public_resync_subscriptions: list[Callable[[bool], None]]
-    _public_store_subscriptions: list[Callable[[PublicStoreChange], None]]
+    _ws_subscriptions: Subscribers[[WSSubscriptionMessage]]
+    _events_ws_subscriptions: Subscribers[[WSSubscriptionMessage]]
+    _devices_ws_subscriptions: Subscribers[[WSSubscriptionMessage]]
+    _ws_state_subscriptions: Subscribers[[WebsocketState]]
+    _events_ws_state_subscriptions: Subscribers[[WebsocketState]]
+    _devices_ws_state_subscriptions: Subscribers[[WebsocketState]]
+    _public_resync_subscriptions: Subscribers[[bool]]
+    _public_store_subscriptions: Subscribers[[PublicStoreChange]]
     # Bumped by every write outside ``update_public``; a batch whose fetch
     # started before a bump would roll that write back, so it skips the store.
     _public_store_writes: dict[PublicStoreName, int]
@@ -1868,15 +1869,17 @@ class ProtectApiClient(BaseApiClient):
         self._events_ws_subscribed_models = events_ws_subscribed_models
         self._devices_ws_subscribed_models = devices_ws_subscribed_models
         self._ignore_stats = ignore_stats
-        self._ws_subscriptions = []
-        self._events_ws_subscriptions = []
-        self._devices_ws_subscriptions = []
-        self._ws_state_subscriptions = []
-        self._events_ws_state_subscriptions = []
-        self._devices_ws_state_subscriptions = []
-        self._public_resync_subscriptions = []
-        self._public_store_subscriptions = []
-        self._external_arm_live_subscriptions: list[Callable[[bool], None]] = []
+        self._ws_subscriptions = Subscribers("websocket")
+        self._events_ws_subscriptions = Subscribers("events websocket")
+        self._devices_ws_subscriptions = Subscribers("devices websocket")
+        self._ws_state_subscriptions = Subscribers("websocket state")
+        self._events_ws_state_subscriptions = Subscribers("events websocket state")
+        self._devices_ws_state_subscriptions = Subscribers("devices websocket state")
+        self._public_resync_subscriptions = Subscribers("public resync")
+        self._public_store_subscriptions = Subscribers("public store")
+        self._external_arm_live_subscriptions: Subscribers[[bool]] = Subscribers(
+            "external arm live"
+        )
         self._public_store_writes = {}
         # Labels of refresh jobs whose last attempt failed, so each outage
         # warns once and its recovery logs once.
@@ -2075,86 +2078,15 @@ class ProtectApiClient(BaseApiClient):
 
     def emit_message(self, msg: WSSubscriptionMessage) -> None:
         """Emit message to all subscriptions."""
-        if _LOGGER.isEnabledFor(logging.DEBUG):
-            if msg.new_obj is not None:
-                _LOGGER.debug(
-                    "emitting message: %s:%s:%s:%s",
-                    msg.action,
-                    msg.new_obj.model,
-                    msg.new_obj.id,
-                    list(msg.changed_data),
-                )
-            elif msg.old_obj is not None:
-                _LOGGER.debug(
-                    "emitting message: %s:%s:%s",
-                    msg.action,
-                    msg.old_obj.model,
-                    msg.old_obj.id,
-                )
-            else:
-                _LOGGER.debug("emitting message: %s", msg.action)
-
-        for sub in self._ws_subscriptions:
-            try:
-                sub(msg)
-            except Exception:
-                _LOGGER.exception("Exception while running subscription handler")
+        self._emit(self._ws_subscriptions, msg)
 
     def emit_events_message(self, msg: WSSubscriptionMessage) -> None:
         """Emit message to all events subscriptions."""
-        if _LOGGER.isEnabledFor(logging.DEBUG):
-            if msg.new_obj is not None:
-                _LOGGER.debug(
-                    "emitting events message: %s:%s:%s:%s",
-                    msg.action,
-                    msg.new_obj.model,
-                    msg.new_obj.id,
-                    list(msg.changed_data),
-                )
-            elif msg.old_obj is not None:
-                _LOGGER.debug(
-                    "emitting events message: %s:%s:%s",
-                    msg.action,
-                    msg.old_obj.model,
-                    msg.old_obj.id,
-                )
-            else:
-                _LOGGER.debug("emitting events message: %s", msg.action)
-
-        for sub in self._events_ws_subscriptions:
-            try:
-                sub(msg)
-            except Exception:
-                _LOGGER.exception("Exception while running events subscription handler")
+        self._emit(self._events_ws_subscriptions, msg)
 
     def emit_devices_message(self, msg: WSSubscriptionMessage) -> None:
         """Emit message to all devices subscriptions."""
-        if _LOGGER.isEnabledFor(logging.DEBUG):
-            if msg.new_obj is not None:
-                _LOGGER.debug(
-                    "emitting devices message: %s:%s:%s:%s",
-                    msg.action,
-                    msg.new_obj.model,
-                    msg.new_obj.id,
-                    list(msg.changed_data),
-                )
-            elif msg.old_obj is not None:
-                _LOGGER.debug(
-                    "emitting devices message: %s:%s:%s",
-                    msg.action,
-                    msg.old_obj.model,
-                    msg.old_obj.id,
-                )
-            else:
-                _LOGGER.debug("emitting devices message: %s", msg.action)
-
-        for sub in self._devices_ws_subscriptions:
-            try:
-                sub(msg)
-            except Exception:
-                _LOGGER.exception(
-                    "Exception while running devices subscription handler"
-                )
+        self._emit(self._devices_ws_subscriptions, msg)
 
     def _get_last_update_id(self) -> str | None:
         if self._bootstrap is None:
@@ -2589,10 +2521,9 @@ class ProtectApiClient(BaseApiClient):
 
         Returns a callback that will unsubscribe.
         """
-        _LOGGER.debug("Adding subscription: %s", ws_callback)
-        self._ws_subscriptions.append(ws_callback)
-        self._get_websocket().start()
-        return partial(self._unsubscribe_websocket, ws_callback)
+        return self._subscribe_ws(
+            self._ws_subscriptions, self._get_websocket, ws_callback
+        )
 
     def subscribe_events_websocket(
         self,
@@ -2603,10 +2534,9 @@ class ProtectApiClient(BaseApiClient):
 
         Returns a callback that will unsubscribe.
         """
-        _LOGGER.debug("Adding events subscription: %s", ws_callback)
-        self._events_ws_subscriptions.append(ws_callback)
-        self._get_events_websocket().start()
-        return partial(self._unsubscribe_events_websocket, ws_callback)
+        return self._subscribe_ws(
+            self._events_ws_subscriptions, self._get_events_websocket, ws_callback
+        )
 
     def subscribe_devices_websocket(
         self,
@@ -2624,10 +2554,9 @@ class ProtectApiClient(BaseApiClient):
 
         Returns a callback that will unsubscribe.
         """
-        _LOGGER.debug("Adding devices subscription: %s", ws_callback)
-        self._devices_ws_subscriptions.append(ws_callback)
-        self._get_devices_websocket().start()
-        return partial(self._unsubscribe_devices_websocket, ws_callback)
+        return self._subscribe_ws(
+            self._devices_ws_subscriptions, self._get_devices_websocket, ws_callback
+        )
 
     def subscribe_events(
         self,
@@ -2724,8 +2653,10 @@ class ProtectApiClient(BaseApiClient):
     ) -> None:
         if self._event_dispatcher is None:
             return
-        self._event_dispatcher.remove_subscriber(callback)
-        if self._event_dispatcher.subscriber_count == 0:
+        if (
+            self._event_dispatcher.remove_subscriber(callback)
+            and self._event_dispatcher.subscriber_count == 0
+        ):
             self._event_dispatcher.stop_ttl_sweep()
             unsub = getattr(self, "_event_ws_adapter_unsub", None)
             if unsub is not None:
@@ -2910,8 +2841,10 @@ class ProtectApiClient(BaseApiClient):
     ) -> None:
         if self._device_dispatcher is None:
             return
-        self._device_dispatcher.remove_subscriber(callback)
-        if self._device_dispatcher.subscriber_count == 0:
+        if (
+            self._device_dispatcher.remove_subscriber(callback)
+            and self._device_dispatcher.subscriber_count == 0
+        ):
             unsub = getattr(self, "_device_ws_adapter_unsub", None)
             if unsub is not None:
                 unsub()
@@ -2922,35 +2855,40 @@ class ProtectApiClient(BaseApiClient):
             return
         self._device_dispatcher.dispatch(msg)
 
-    def _unsubscribe_websocket(
+    def _subscribe_ws(
         self,
+        subscribers: Subscribers[[WSSubscriptionMessage]],
+        get_websocket: Callable[[], Websocket],
         ws_callback: Callable[[WSSubscriptionMessage], None],
-    ) -> None:
-        """Unsubscribe to websocket events."""
-        _LOGGER.debug("Removing subscription: %s", ws_callback)
-        self._ws_subscriptions.remove(ws_callback)
-        if not self._ws_subscriptions:
-            self._get_websocket().stop()
+    ) -> Callable[[], None]:
+        """Subscribe to a websocket, starting it now and stopping it with the last."""
+        _LOGGER.debug("Adding %s subscription: %s", subscribers.name, ws_callback)
 
-    def _unsubscribe_events_websocket(
-        self,
-        ws_callback: Callable[[WSSubscriptionMessage], None],
-    ) -> None:
-        """Unsubscribe to events websocket events."""
-        _LOGGER.debug("Removing events subscription: %s", ws_callback)
-        self._events_ws_subscriptions.remove(ws_callback)
-        if not self._events_ws_subscriptions:
-            self._get_events_websocket().stop()
+        def on_discard() -> None:
+            _LOGGER.debug("Removed %s subscription: %s", subscribers.name, ws_callback)
+            if not subscribers:
+                get_websocket().stop()
 
-    def _unsubscribe_devices_websocket(
+        unsubscribe = subscribers.subscribe(ws_callback, on_discard)
+        get_websocket().start()
+        return unsubscribe
+
+    def _emit(
         self,
-        ws_callback: Callable[[WSSubscriptionMessage], None],
+        subscribers: Subscribers[[WSSubscriptionMessage]],
+        msg: WSSubscriptionMessage,
     ) -> None:
-        """Unsubscribe to devices websocket events."""
-        _LOGGER.debug("Removing devices subscription: %s", ws_callback)
-        self._devices_ws_subscriptions.remove(ws_callback)
-        if not self._devices_ws_subscriptions:
-            self._get_devices_websocket().stop()
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            obj = msg.new_obj if msg.new_obj is not None else msg.old_obj
+            _LOGGER.debug(
+                "emitting %s message: %s:%s:%s:%s",
+                subscribers.name,
+                msg.action,
+                getattr(obj, "model", None),
+                getattr(obj, "id", None),
+                list(msg.changed_data),
+            )
+        subscribers.notify(msg)
 
     def subscribe_websocket_state(
         self,
@@ -2961,8 +2899,7 @@ class ProtectApiClient(BaseApiClient):
 
         Returns a callback that will unsubscribe.
         """
-        self._ws_state_subscriptions.append(ws_callback)
-        return partial(self._unsubscribe_websocket_state, ws_callback)
+        return self._ws_state_subscriptions.subscribe(ws_callback)
 
     def subscribe_events_websocket_state(
         self,
@@ -2973,8 +2910,7 @@ class ProtectApiClient(BaseApiClient):
 
         Returns a callback that will unsubscribe.
         """
-        self._events_ws_state_subscriptions.append(ws_callback)
-        return partial(self._unsubscribe_events_websocket_state, ws_callback)
+        return self._events_ws_state_subscriptions.subscribe(ws_callback)
 
     def subscribe_devices_websocket_state(
         self,
@@ -2985,8 +2921,7 @@ class ProtectApiClient(BaseApiClient):
 
         Returns a callback that will unsubscribe.
         """
-        self._devices_ws_state_subscriptions.append(ws_callback)
-        return partial(self._unsubscribe_devices_websocket_state, ws_callback)
+        return self._devices_ws_state_subscriptions.subscribe(ws_callback)
 
     def subscribe_public_resync(
         self,
@@ -3013,8 +2948,7 @@ class ProtectApiClient(BaseApiClient):
 
         Returns a callback that will unsubscribe.
         """
-        self._public_resync_subscriptions.append(callback)
-        return partial(self._public_resync_subscriptions.remove, callback)
+        return self._public_resync_subscriptions.subscribe(callback)
 
     @property
     def is_external_arm_profiles_live(self) -> bool:
@@ -3031,8 +2965,7 @@ class ProtectApiClient(BaseApiClient):
         ``callback`` gets each new value, never on subscribing. Returns a
         callback that will unsubscribe.
         """
-        self._external_arm_live_subscriptions.append(callback)
-        return partial(self._external_arm_live_subscriptions.remove, callback)
+        return self._external_arm_live_subscriptions.subscribe(callback)
 
     def subscribe_public_store_changes(
         self,
@@ -3059,45 +2992,16 @@ class ProtectApiClient(BaseApiClient):
 
         Returns a callback that will unsubscribe.
         """
-        self._public_store_subscriptions.append(callback)
+        unsubscribe = self._public_store_subscriptions.subscribe(
+            callback, self._request_external_arm_ws_decision
+        )
         self._request_external_arm_ws_decision()
-        return partial(self._unsubscribe_public_store_changes, callback)
-
-    def _unsubscribe_public_store_changes(
-        self, callback: Callable[[PublicStoreChange], None]
-    ) -> None:
-        self._public_store_subscriptions.remove(callback)
-        self._request_external_arm_ws_decision()
-
-    def _unsubscribe_websocket_state(
-        self,
-        ws_callback: Callable[[WebsocketState], None],
-    ) -> None:
-        """Unsubscribe to websocket state changes."""
-        self._ws_state_subscriptions.remove(ws_callback)
-
-    def _unsubscribe_events_websocket_state(
-        self,
-        ws_callback: Callable[[WebsocketState], None],
-    ) -> None:
-        """Unsubscribe to events websocket state changes."""
-        self._events_ws_state_subscriptions.remove(ws_callback)
-
-    def _unsubscribe_devices_websocket_state(
-        self,
-        ws_callback: Callable[[WebsocketState], None],
-    ) -> None:
-        """Unsubscribe to devices websocket state changes."""
-        self._devices_ws_state_subscriptions.remove(ws_callback)
+        return unsubscribe
 
     def _on_websocket_state_change(self, state: WebsocketState) -> None:
         """Websocket state changed."""
         super()._on_websocket_state_change(state)
-        for sub in self._ws_state_subscriptions:
-            try:
-                sub(state)
-            except Exception:
-                _LOGGER.exception("Exception while running websocket state handler")
+        self._ws_state_subscriptions.notify(state)
 
     def _on_events_websocket_state_change(self, state: WebsocketState) -> None:
         """Events Websocket state changed."""
@@ -3138,13 +3042,7 @@ class ProtectApiClient(BaseApiClient):
                         " websocket reconnect"
                     )
 
-        for sub in self._events_ws_state_subscriptions:
-            try:
-                sub(state)
-            except Exception:
-                _LOGGER.exception(
-                    "Exception while running events websocket state handler"
-                )
+        self._events_ws_state_subscriptions.notify(state)
 
     def _on_devices_websocket_state_change(self, state: WebsocketState) -> None:
         """Devices Websocket state changed."""
@@ -3206,13 +3104,7 @@ class ProtectApiClient(BaseApiClient):
             self._device_fetch_failed.clear()
             self._device_fetch_tasks.cancel_all()
 
-        for sub in self._devices_ws_state_subscriptions:
-            try:
-                sub(state)
-            except Exception:
-                _LOGGER.exception(
-                    "Exception while running devices websocket state handler"
-                )
+        self._devices_ws_state_subscriptions.notify(state)
 
     def _flush_stale_events_on_reconnect(self) -> None:
         """
@@ -3280,11 +3172,7 @@ class ProtectApiClient(BaseApiClient):
         elif retry and not followed_up:
             self._schedule_public_resync_retry()
         # Not reached on cancellation, so a closed client never notifies.
-        for sub in self._public_resync_subscriptions.copy():
-            try:
-                sub(success)
-            except Exception:
-                _LOGGER.exception("Exception while running public resync handler")
+        self._public_resync_subscriptions.notify(success)
 
     def _start_public_resync(self) -> None:
         # Stamped when the task starts (not after success) so a flapping WS
@@ -6184,11 +6072,7 @@ class ProtectApiClient(BaseApiClient):
     def _emit_public_store_change(self, change: PublicStoreChange | None) -> None:
         if change is None:
             return
-        for sub in self._public_store_subscriptions.copy():
-            try:
-                sub(change)
-            except Exception:
-                _LOGGER.exception("Exception while running public store handler")
+        self._public_store_subscriptions.notify(change)
 
     def _emit_public_fetch_diffs(
         self,
@@ -6525,11 +6409,7 @@ class ProtectApiClient(BaseApiClient):
         if live is self._external_arm_live_notified:
             return
         self._external_arm_live_notified = live
-        for sub in self._external_arm_live_subscriptions.copy():
-            try:
-                sub(live)
-            except Exception:
-                _LOGGER.exception("Exception while running external arm live handler")
+        self._external_arm_live_subscriptions.notify(live)
 
     def _on_external_arm_websocket_close(self, code: int | None) -> bool:
         if code not in _EXTERNAL_ARM_WS_REJECT_CODES:

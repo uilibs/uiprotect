@@ -7,6 +7,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from .._subscribers import Subscribers
 from ..data.websocket import WSAction
 from ..utils import utc_now
 from ._mapping import event_device_id, event_to_protect_event
@@ -40,7 +41,9 @@ class EventDispatcher:
     def __init__(self, api: ProtectApiClient) -> None:
         self._api = api
         self._enricher = EventEnricher(api)
-        self._subscribers: list[Callable[[ProtectEvent, EventChange], None]] = []
+        self._subscribers: Subscribers[[ProtectEvent, EventChange]] = Subscribers(
+            "subscribe_events"
+        )
         self._sweep_task: asyncio.Task[None] | None = None
 
     def add_subscriber(self, cb: Callable[[ProtectEvent, EventChange], None]) -> None:
@@ -48,11 +51,8 @@ class EventDispatcher:
 
     def remove_subscriber(
         self, cb: Callable[[ProtectEvent, EventChange], None]
-    ) -> None:
-        # Idempotent: the unsubscribe callable returned by ``subscribe_events``
-        # may be invoked more than once (e.g. double cleanup on HA reload).
-        if cb in self._subscribers:
-            self._subscribers.remove(cb)
+    ) -> bool:
+        return self._subscribers.discard(cb)
 
     @property
     def subscriber_count(self) -> int:
@@ -115,7 +115,7 @@ class EventDispatcher:
         for event, change in self._derive(
             action, subject, channel, new_event, old_event
         ):
-            self._fan_out(event, change)
+            self._subscribers.notify(event, change)
 
     def _derive(
         self,
@@ -172,15 +172,6 @@ class EventDispatcher:
                 change,
             )
         ]
-
-    def _fan_out(self, event: ProtectEvent, change: EventChange) -> None:
-        # Snapshot: a subscriber may unsubscribe (itself or another) mid-delivery,
-        # mutating the list and skipping callbacks if iterated live.
-        for cb in tuple(self._subscribers):
-            try:
-                cb(event, change)
-            except Exception:
-                _LOGGER.exception("Exception while running subscribe_events subscriber")
 
     def start_ttl_sweep(self) -> None:
         if self._sweep_task is not None and not self._sweep_task.done():
@@ -254,7 +245,7 @@ class EventDispatcher:
                 self._enricher.enrich(raw),
                 device_mac=self._device_mac(device_id),
             )
-            self._fan_out(event, EventChange.ENDED)
+            self._subscribers.notify(event, EventChange.ENDED)
             ended.append(raw)
         # Sync the owning cameras' derived detection state through the store's
         # single choke point and push the resulting device updates so pull and

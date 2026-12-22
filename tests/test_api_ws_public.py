@@ -481,10 +481,15 @@ async def test_emit_events_message(
             mock_logger.isEnabledFor.return_value = True
             client.emit_events_message(test_msg)
 
-            # Verify debug log was called
-            assert mock_logger.debug.call_count >= 1
-            call_args = mock_logger.debug.call_args[0]
-            assert "emitting events message" in call_args[0]
+            obj = new_obj if new_obj is not None else old_obj
+            mock_logger.debug.assert_called_once_with(
+                "emitting %s message: %s:%s:%s:%s",
+                "events websocket",
+                test_msg.action,
+                obj.model if obj is not None else None,
+                obj.id if obj is not None else None,
+                ["id", "type"],
+            )
     else:
         client.emit_events_message(test_msg)
 
@@ -549,10 +554,15 @@ async def test_emit_devices_message(
             mock_logger.isEnabledFor.return_value = True
             client.emit_devices_message(test_msg)
 
-            # Verify debug log was called
-            assert mock_logger.debug.call_count >= 1
-            call_args = mock_logger.debug.call_args[0]
-            assert "emitting devices message" in call_args[0]
+            obj = new_obj if new_obj is not None else old_obj
+            mock_logger.debug.assert_called_once_with(
+                "emitting %s message: %s:%s:%s:%s",
+                "devices websocket",
+                test_msg.action,
+                obj.model if obj is not None else None,
+                obj.id if obj is not None else None,
+                ["id", "name"],
+            )
     else:
         client.emit_devices_message(test_msg)
 

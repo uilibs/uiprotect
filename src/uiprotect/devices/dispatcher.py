@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 from typing import TYPE_CHECKING, Any
 
+from .._subscribers import Subscribers
 from ..data.types import ModelType
 from ..data.websocket import WSAction
 from ..utils import to_snake_case
@@ -26,16 +28,15 @@ class DeviceDispatcher:
 
     def __init__(self, api: ProtectApiClient) -> None:
         self._api = api
-        self._subscribers: list[Callable[[ProtectDeviceChange], None]] = []
+        self._subscribers: Subscribers[[ProtectDeviceChange]] = Subscribers(
+            "subscribe_devices"
+        )
 
     def add_subscriber(self, cb: Callable[[ProtectDeviceChange], None]) -> None:
         self._subscribers.append(cb)
 
-    def remove_subscriber(self, cb: Callable[[ProtectDeviceChange], None]) -> None:
-        # Idempotent: the unsubscribe callable may fire more than once
-        # (e.g. double cleanup on HA reload).
-        if cb in self._subscribers:
-            self._subscribers.remove(cb)
+    def remove_subscriber(self, cb: Callable[[ProtectDeviceChange], None]) -> bool:
+        return self._subscribers.discard(cb)
 
     @property
     def subscriber_count(self) -> int:
@@ -44,7 +45,7 @@ class DeviceDispatcher:
     def dispatch(self, msg: WSSubscriptionMessage) -> None:
         change = self._derive(msg)
         if change is not None:
-            self._fan_out(change)
+            self._subscribers.notify(change)
 
     def _derive(self, msg: WSSubscriptionMessage) -> ProtectDeviceChange | None:
         changed = msg.changed_data or {}
@@ -141,7 +142,9 @@ class DeviceDispatcher:
         if not payload:
             return frozenset()
         try:
-            cleaned = type(model).unifi_dict_to_dict(dict(payload))
+            # Deep: the conversion rewrites nested dicts in place, and those
+            # still belong to the message raw subscribers receive.
+            cleaned = type(model).unifi_dict_to_dict(copy.deepcopy(payload))
         except Exception:
             # Keep the key space stable for membership checks: best-effort
             # snake_case the raw payload keys instead of leaking camelCase.
@@ -153,13 +156,3 @@ class DeviceDispatcher:
             )
             return frozenset(to_snake_case(k) for k in payload)
         return frozenset(cleaned)
-
-    def _fan_out(self, change: ProtectDeviceChange) -> None:
-        # Snapshot: a subscriber may unsubscribe mid-delivery, mutating the list.
-        for cb in tuple(self._subscribers):
-            try:
-                cb(change)
-            except Exception:
-                _LOGGER.exception(
-                    "Exception while running subscribe_devices subscriber"
-                )
