@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.7 (2026-12-22)
+
+### Bug fixes
+
+
+- Keep library writes made while update_public runs ([`c29054e`](https://github.com/uilibs/uiprotect/commit/c29054e50c0a8b11a16c9077a6ae08118d5796a3))
+
+
 ## v25.9.6 (2026-12-22)
 
 ### Bug fixes
