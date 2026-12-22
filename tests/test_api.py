@@ -3083,7 +3083,7 @@ async def test_cancel_rtsps_refresh_no_pending_task_is_noop():
 
 
 @pytest.mark.asyncio
-async def test_cancel_rtsps_refresh_tasks_cancels_pending():
+async def test_cancel_background_tasks_cancels_pending_rtsps_refresh():
     """Cancelling pending refresh tasks stops them and clears the registry."""
     client = _rtsps_client()
     client._public_bootstrap = PublicBootstrap()
@@ -3100,18 +3100,18 @@ async def test_cancel_rtsps_refresh_tasks_cancels_pending():
     await started.wait()
     task = client._rtsps_refresh_tasks["cam1"]
 
-    await client._cancel_rtsps_refresh_tasks()
+    await client._cancel_background_tasks()
 
     assert task.cancelled()
     assert client._rtsps_refresh_tasks == {}
 
 
 @pytest.mark.asyncio
-async def test_cancel_rtsps_refresh_tasks_empty_noop():
-    """Cancelling with no pending refresh tasks returns early."""
+async def test_cancel_background_tasks_empty_noop():
+    """Cancelling with no pending tasks is a no-op."""
     client = _rtsps_client()
 
-    await client._cancel_rtsps_refresh_tasks()
+    await client._cancel_background_tasks()
 
     assert client._rtsps_refresh_tasks == {}
 
@@ -4665,7 +4665,7 @@ async def test_reschedule_siren_offs_rearms_snapshot_and_drops_departed():
 
     assert departed.cancelled() or departed.cancelling()
     assert set(client._siren_off_tasks) == {"siren1"}
-    await client._cancel_siren_off_tasks()
+    await client._cancel_background_tasks()
 
 
 @pytest.mark.asyncio
@@ -4720,7 +4720,7 @@ async def test_devices_ws_reconnect_rearms_siren_expiry():
     client._on_devices_websocket_state_change(WebsocketState.CONNECTED)
 
     assert set(client._siren_off_tasks) == {"siren1"}
-    await client._cancel_siren_off_tasks()
+    await client._cancel_background_tasks()
 
 
 @pytest.mark.asyncio

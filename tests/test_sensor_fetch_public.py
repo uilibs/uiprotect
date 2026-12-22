@@ -75,7 +75,7 @@ def _capture(client: ProtectApiClient) -> list[WSSubscriptionMessage]:
 
 async def _drain(client: ProtectApiClient) -> None:
     while client._sensor_fetch_tasks:
-        task, _state = next(iter(client._sensor_fetch_tasks.values()))
+        task = next(iter(client._sensor_fetch_tasks.values()))
         await asyncio.gather(task, return_exceptions=True)
 
 
@@ -330,14 +330,15 @@ async def test_fetch_is_coalesced_per_state() -> None:
     release, get = _blocking_get(client, _sensor(client, flags=SMOKE_FLAGS))
 
     _update(client, state="CONNECTING")
-    first, _state = client._sensor_fetch_tasks[SENSOR_ID]
+    first = client._sensor_fetch_tasks[SENSOR_ID]
     _update(client, state="CONNECTING")
     _update(client, isMotionDetected=True)
-    assert client._sensor_fetch_tasks[SENSOR_ID][0] is first
+    assert client._sensor_fetch_tasks[SENSOR_ID] is first
     await asyncio.sleep(0)
 
     _update(client, state="CONNECTED")
-    second, state = client._sensor_fetch_tasks[SENSOR_ID]
+    second = client._sensor_fetch_tasks[SENSOR_ID]
+    state = client._sensor_fetch_states[SENSOR_ID]
     assert second is not first
     assert state == "CONNECTED"
     release.set()
@@ -355,7 +356,7 @@ async def test_remove_cancels_fetch_and_forgets_failure() -> None:
     _release, _get = _blocking_get(client, _sensor(client))
     client._sensor_fetch_failed["other"] = "DISCONNECTED"
     _update(client, state="CONNECTED")
-    task, _state = client._sensor_fetch_tasks[SENSOR_ID]
+    task = client._sensor_fetch_tasks[SENSOR_ID]
 
     _frame(client, "remove", {"id": SENSOR_ID, "modelKey": "sensor"})
     _frame(client, "remove", {"id": "other", "modelKey": "sensor"})
@@ -415,7 +416,7 @@ async def test_state_change_cancels_pending_fetch() -> None:
     release, get = _blocking_get(client, _sensor(client, flags=SMOKE_FLAGS))
     _frame(client, "add", _payload(state="DISCONNECTED"))
     _update(client, state="CONNECTED")
-    first, _state = client._sensor_fetch_tasks[SENSOR_ID]
+    first = client._sensor_fetch_tasks[SENSOR_ID]
     await asyncio.sleep(0)
 
     _update(client, state="DISCONNECTED")
@@ -678,7 +679,7 @@ async def test_remove_while_pending_is_not_emitted() -> None:
     messages = _capture(client)
     _release, _get = _blocking_get(client, _sensor(client))
     _frame(client, "add", _payload(state="CONNECTED"))
-    task, _state = client._sensor_fetch_tasks[SENSOR_ID]
+    task = client._sensor_fetch_tasks[SENSOR_ID]
 
     _frame(client, "remove", {"id": SENSOR_ID, "modelKey": "sensor"})
     await asyncio.gather(task, return_exceptions=True)
@@ -1076,7 +1077,7 @@ async def test_resync_with_lagging_rest_keeps_connected_fetch(
     messages = _capture(client)
     release, _get = _blocking_get(client, _sensor(client, flags=fetched_flags))
     _frame(client, "add", _payload(state="CONNECTED"))
-    task, _state = client._sensor_fetch_tasks[SENSOR_ID]
+    task = client._sensor_fetch_tasks[SENSOR_ID]
     await asyncio.sleep(0)
     _mock_resync(client, [_sensor(client, state=snapshot_state)])
 
@@ -1117,7 +1118,7 @@ async def test_teardown_cancels_fetches(
         return_value=_sensor(client, state="CONNECTING")
     )
     _update(client, state="CONNECTED")
-    task, _state = client._sensor_fetch_tasks[SENSOR_ID]
+    task = client._sensor_fetch_tasks[SENSOR_ID]
     client._sensor_fetch_failed["other"] = None
     await asyncio.sleep(0)
     assert client.get_sensor_public.await_count == 1
