@@ -112,6 +112,7 @@ def _endpoint(
     items: type[Any] | None,
     has_body: bool,
     validate: Callable[[dict[str, Any]], None] | None = None,
+    write_through: bool = False,
 ) -> Callable[[_Method[_P, _R]], _Method[_P, _R]]:
     placeholders = frozenset(_PLACEHOLDER_RE.findall(path))
 
@@ -142,7 +143,10 @@ def _endpoint(
                 result = await self.api_request_obj(
                     url=url, method=verb, json=body, public_api=True
                 )
-                return item.from_unifi_dict(**result, api=self)  # type: ignore[union-attr]
+                obj = item.from_unifi_dict(**result, api=self)  # type: ignore[union-attr]
+                if write_through:
+                    self._write_through_public_twin(obj)
+                return obj
 
             if item is not None:
                 data = await self.api_request_obj(url=url, public_api=True)
@@ -176,12 +180,19 @@ def public_patch(
     validate: Callable[[dict[str, Any]], None] | None = None,
 ) -> Callable[[_Method[_P, _R]], _Method[_P, _R]]:
     """
-    Declare a flat-body PATCH endpoint; empty body raises ``BadRequest``.
+    Declare a flat-body device PATCH endpoint; empty body raises ``BadRequest``.
 
     ``validate`` receives the bound arguments and may raise before any request.
+    The response is written through to the cached device, if any.
     """
     return _endpoint(
-        "patch", path, item=item, items=None, has_body=True, validate=validate
+        "patch",
+        path,
+        item=item,
+        items=None,
+        has_body=True,
+        validate=validate,
+        write_through=True,
     )
 
 

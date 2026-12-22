@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -63,6 +63,7 @@ def _client() -> _Client:
     client.api_request_list = AsyncMock()  # type: ignore[method-assign]
     client.api_request_obj = AsyncMock()  # type: ignore[method-assign]
     client.api_request_raw = AsyncMock()  # type: ignore[method-assign]
+    client._write_through_public_twin = MagicMock()  # type: ignore[attr-defined]
     return client
 
 
@@ -119,6 +120,16 @@ async def test_patch_assembles_camel_body_and_drops_none() -> None:
         json={"name": "hi", "micVolume": 5},
         public_api=True,
     )
+
+
+@pytest.mark.asyncio()
+async def test_patch_writes_response_through_to_cache() -> None:
+    client = _client()
+    client.api_request_obj.return_value = {"id": "x"}
+
+    result = await client.update_thing("x", name="hi")
+
+    client._write_through_public_twin.assert_called_once_with(result)
 
 
 @pytest.mark.asyncio()

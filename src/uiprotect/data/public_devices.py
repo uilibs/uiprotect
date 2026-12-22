@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from functools import cache
@@ -510,6 +510,19 @@ class PublicIdentifiedModel(ProtectModelWithId):
         """Human-facing name, falling back ``name -> type`` (no ``market_name`` here)."""
         return self.name or self.type or ""
 
+    async def _api_update(self, data: dict[str, Any]) -> None:
+        # The private mutation path (``queue_update`` / ``save_device``) cannot
+        # route patches to the Public Integration endpoints.
+        name = type(self).__name__.removeprefix("Public")
+        raise BadRequest(
+            f"{name} mutations must go through the dedicated public API helpers."
+        )
+
+    async def _write(self, request: Awaitable[Self]) -> Self:
+        """Await a public-API ``request``, apply its response and return ``self``."""
+        self._apply_from_response(await request)
+        return self
+
     def _apply_from_response(self, response: Self) -> None:
         """Merge a PATCH response and protect this object from a running refresh."""
         self._merge_from_response(response)
@@ -937,25 +950,17 @@ class PublicCamera(PublicDeviceModel):
         self._detection_state_cache = state
         return state
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        raise BadRequest(
-            "Camera mutations must go through the dedicated public API helpers "
-            "(update_camera_public)."
-        )
-
     async def set_name(self, name: str) -> PublicCamera:
         """Set the camera name via the public API."""
-        updated = await self._api.update_camera_public(self.id, name=name)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(self._api.update_camera_public(self.id, name=name))
 
     async def set_status_light(self, enabled: bool) -> PublicCamera:
         """Set the status LED via the public API."""
         if not self.feature_flags.has_led_status:
             raise BadRequest("Camera does not have status light")
-        updated = await self._api.update_camera_public(self.id, led_is_enabled=enabled)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(
+            self._api.update_camera_public(self.id, led_is_enabled=enabled)
+        )
 
     async def set_welcome_led(self, enabled: bool) -> PublicCamera:
         """Set the welcome LED via the public API."""
@@ -963,9 +968,9 @@ class PublicCamera(PublicDeviceModel):
             raise BadRequest("Camera does not have status light")
         if self.led_settings.welcome_led is None:
             raise BadRequest("Camera does not have welcome LED")
-        updated = await self._api.update_camera_public(self.id, led_welcome_led=enabled)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(
+            self._api.update_camera_public(self.id, led_welcome_led=enabled)
+        )
 
     async def set_flood_led(self, enabled: bool) -> PublicCamera:
         """Set the flood LED via the public API."""
@@ -973,34 +978,32 @@ class PublicCamera(PublicDeviceModel):
             raise BadRequest("Camera does not have status light")
         if self.led_settings.flood_led is None:
             raise BadRequest("Camera does not have flood LED")
-        updated = await self._api.update_camera_public(self.id, led_flood_led=enabled)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(
+            self._api.update_camera_public(self.id, led_flood_led=enabled)
+        )
 
     async def set_hdr_mode(self, mode: PublicHdrMode) -> PublicCamera:
         """Set HDR mode via the public API."""
         if not self.feature_flags.has_hdr:
             raise BadRequest("Camera does not have HDR")
-        updated = await self._api.update_camera_public(self.id, hdr_type=mode)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(self._api.update_camera_public(self.id, hdr_type=mode))
 
     async def set_video_mode(self, mode: VideoMode) -> PublicCamera:
         """Set the video mode via the public API."""
         if mode not in self.feature_flags.video_modes:
             raise BadRequest(f"Camera does not have {mode}")
-        updated = await self._api.update_camera_public(self.id, video_mode=mode)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(
+            self._api.update_camera_public(self.id, video_mode=mode)
+        )
 
     async def set_mic_volume(self, level: int) -> PublicCamera:
         """Set microphone volume (0-100) via the public API."""
         if not self.has_mic:
             raise BadRequest("Camera does not have mic")
         level = _coerce_public_int("mic_volume", level, _PUBLIC_MIC_VOLUME_RANGE)
-        updated = await self._api.update_camera_public(self.id, mic_volume=level)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(
+            self._api.update_camera_public(self.id, mic_volume=level)
+        )
 
     async def set_lcd_message(
         self,
@@ -1018,51 +1021,41 @@ class PublicCamera(PublicDeviceModel):
         specific datetime.
         """
         message = _build_public_lcd_message(text_type, text, reset_at)
-        updated = await self._api.update_camera_public(self.id, lcd_message=message)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(
+            self._api.update_camera_public(self.id, lcd_message=message)
+        )
 
     async def set_osd_name(self, enabled: bool) -> PublicCamera:
         """Toggle the name overlay (OSD) via the public API."""
-        updated = await self._api.update_camera_public(
-            self.id, osd_name_enabled=enabled
+        return await self._write(
+            self._api.update_camera_public(self.id, osd_name_enabled=enabled)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_osd_date(self, enabled: bool) -> PublicCamera:
         """Toggle the date overlay (OSD) via the public API."""
-        updated = await self._api.update_camera_public(
-            self.id, osd_date_enabled=enabled
+        return await self._write(
+            self._api.update_camera_public(self.id, osd_date_enabled=enabled)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_osd_logo(self, enabled: bool) -> PublicCamera:
         """Toggle the logo overlay (OSD) via the public API."""
-        updated = await self._api.update_camera_public(
-            self.id, osd_logo_enabled=enabled
+        return await self._write(
+            self._api.update_camera_public(self.id, osd_logo_enabled=enabled)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_osd_nerd_mode(self, enabled: bool) -> PublicCamera:
         """Toggle the bitrate/debug overlay (OSD) via the public API."""
-        updated = await self._api.update_camera_public(
-            self.id, osd_nerd_mode_enabled=enabled
+        return await self._write(
+            self._api.update_camera_public(self.id, osd_nerd_mode_enabled=enabled)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_osd_overlay_location(
         self, location: OsdOverlayLocation
     ) -> PublicCamera:
         """Set the OSD overlay location via the public API."""
-        updated = await self._api.update_camera_public(
-            self.id, osd_overlay_location=location
+        return await self._write(
+            self._api.update_camera_public(self.id, osd_overlay_location=location)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def ptz_goto_preset(self, slot: int) -> None:
         """Move the PTZ camera to the preset in ``slot`` via the public API."""
@@ -1189,11 +1182,9 @@ class PublicCamera(PublicDeviceModel):
                 types.append(obj_type)
             elif not enabled and obj_type in types:
                 types.remove(obj_type)
-            updated = await self._api.update_camera_public(
-                self.id, smart_detect_object_types=types
+            return await self._write(
+                self._api.update_camera_public(self.id, smart_detect_object_types=types)
             )
-            self._apply_from_response(updated)
-        return self
 
     async def _set_smart_detect_audio(
         self, audio_type: SmartDetectAudioType, enabled: bool
@@ -1212,11 +1203,9 @@ class PublicCamera(PublicDeviceModel):
                 types.append(audio_type)
             elif not enabled and audio_type in types:
                 types.remove(audio_type)
-            updated = await self._api.update_camera_public(
-                self.id, smart_detect_audio_types=types
+            return await self._write(
+                self._api.update_camera_public(self.id, smart_detect_audio_types=types)
             )
-            self._apply_from_response(updated)
-        return self
 
     def _talkback_lock(self) -> asyncio.Lock:
         return self._api._talkback_locks.setdefault(self.id, asyncio.Lock())
@@ -1297,36 +1286,24 @@ class PublicLight(PublicDeviceModel):
                 return LightModePreset.MOTION
         return None
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        raise BadRequest(
-            "Light mutations must go through the dedicated public API helpers "
-            "(update_light_public)."
-        )
-
     async def set_name(self, name: str) -> PublicLight:
         """Set the light name via the public API."""
-        updated = await self._api.update_light_public(self.id, name=name)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(self._api.update_light_public(self.id, name=name))
 
     async def set_flood_light(self, enabled: bool) -> PublicLight:
         """Force the flood light on/off via the public API."""
-        updated = await self._api.update_light_public(
-            self.id, is_light_force_enabled=enabled
+        return await self._write(
+            self._api.update_light_public(self.id, is_light_force_enabled=enabled)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_status_light(self, enabled: bool) -> PublicLight:
         """Toggle the status indicator LED via the public API."""
         async with self._update_sync.lock:
             settings = self.light_device_settings.model_copy()
             settings.is_indicator_enabled = enabled
-            updated = await self._api.update_light_public(
-                self.id, light_device_settings=settings
+            return await self._write(
+                self._api.update_light_public(self.id, light_device_settings=settings)
             )
-            self._apply_from_response(updated)
-        return self
 
     async def set_led_level(self, led_level: int) -> PublicLight:
         """Set the indicator LED brightness (1-6) via the public API."""
@@ -1334,33 +1311,29 @@ class PublicLight(PublicDeviceModel):
         async with self._update_sync.lock:
             settings = self.light_device_settings.model_copy()
             settings.led_level = led_level
-            updated = await self._api.update_light_public(
-                self.id, light_device_settings=settings
+            return await self._write(
+                self._api.update_light_public(self.id, light_device_settings=settings)
             )
-            self._apply_from_response(updated)
-        return self
 
     async def set_light(
         self, enabled: bool, led_level: float | None = None
     ) -> PublicLight:
         """Force the light on/off, optionally setting LED brightness (1-6), in one call."""
         if led_level is None:
-            updated = await self._api.update_light_public(
-                self.id, is_light_force_enabled=enabled
+            return await self._write(
+                self._api.update_light_public(self.id, is_light_force_enabled=enabled)
             )
-            self._apply_from_response(updated)
-            return self
         led_level = _coerce_public_int("led_level", led_level, _PUBLIC_LED_LEVEL_RANGE)
         async with self._update_sync.lock:
             settings = self.light_device_settings.model_copy()
             settings.led_level = led_level
-            updated = await self._api.update_light_public(
-                self.id,
-                is_light_force_enabled=enabled,
-                light_device_settings=settings,
+            return await self._write(
+                self._api.update_light_public(
+                    self.id,
+                    is_light_force_enabled=enabled,
+                    light_device_settings=settings,
+                )
             )
-            self._apply_from_response(updated)
-        return self
 
     async def set_sensitivity(self, sensitivity: int) -> PublicLight:
         """Set PIR motion sensitivity (0-100) via the public API."""
@@ -1370,11 +1343,9 @@ class PublicLight(PublicDeviceModel):
         async with self._update_sync.lock:
             settings = self.light_device_settings.model_copy()
             settings.pir_sensitivity = sensitivity
-            updated = await self._api.update_light_public(
-                self.id, light_device_settings=settings
+            return await self._write(
+                self._api.update_light_public(self.id, light_device_settings=settings)
             )
-            self._apply_from_response(updated)
-        return self
 
     async def set_duration(self, duration: timedelta) -> PublicLight:
         """Set how long the light stays on after motion (15s-900s) via the public API."""
@@ -1383,11 +1354,9 @@ class PublicLight(PublicDeviceModel):
         async with self._update_sync.lock:
             settings = self.light_device_settings.model_copy()
             settings.pir_duration = int(duration.total_seconds() * 1000)
-            updated = await self._api.update_light_public(
-                self.id, light_device_settings=settings
+            return await self._write(
+                self._api.update_light_public(self.id, light_device_settings=settings)
             )
-            self._apply_from_response(updated)
-        return self
 
     async def set_light_mode(
         self,
@@ -1400,11 +1369,9 @@ class PublicLight(PublicDeviceModel):
             settings.mode = mode
             if enable_at is not None:
                 settings.enable_at = enable_at
-            updated = await self._api.update_light_public(
-                self.id, light_mode_settings=settings
+            return await self._write(
+                self._api.update_light_public(self.id, light_mode_settings=settings)
             )
-            self._apply_from_response(updated)
-        return self
 
     async def set_light_mode_preset(self, preset: LightModePreset) -> PublicLight:
         """Set the Protect app trigger preset; ``OFF`` keeps ``enable_at``."""
@@ -1437,13 +1404,13 @@ class PublicLight(PublicDeviceModel):
                     device_settings.pir_sensitivity = _coerce_public_int(
                         "sensitivity", sensitivity, _PUBLIC_SENSITIVITY_RANGE
                     )
-            updated = await self._api.update_light_public(
-                self.id,
-                light_mode_settings=mode_settings,
-                light_device_settings=device_settings,
+            return await self._write(
+                self._api.update_light_public(
+                    self.id,
+                    light_mode_settings=mode_settings,
+                    light_device_settings=device_settings,
+                )
             )
-            self._apply_from_response(updated)
-        return self
 
 
 class PublicBatteryStatus(ProtectBaseObject):
@@ -1718,17 +1685,9 @@ class PublicSensor(PublicDeviceModel):
     def is_contact_sensor_enabled(self) -> bool:
         return self.mount_type in {MountType.DOOR, MountType.WINDOW, MountType.GARAGE}
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        raise BadRequest(
-            "Sensor mutations must go through the dedicated public API helpers "
-            "(update_sensor_public)."
-        )
-
     async def set_name(self, name: str) -> PublicSensor:
         """Set the sensor name via the public API."""
-        updated = await self._api.update_sensor_public(self.id, name=name)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(self._api.update_sensor_public(self.id, name=name))
 
     async def set_temperature_settings(
         self,
@@ -1753,11 +1712,9 @@ class PublicSensor(PublicDeviceModel):
             settings["margin"] = margin
         if not settings:
             raise BadRequest("At least one parameter must be provided")
-        updated = await self._api.update_sensor_public(
-            self.id, temperature_settings=settings
+        return await self._write(
+            self._api.update_sensor_public(self.id, temperature_settings=settings)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_humidity_settings(
         self,
@@ -1782,11 +1739,9 @@ class PublicSensor(PublicDeviceModel):
             settings["margin"] = margin
         if not settings:
             raise BadRequest("At least one parameter must be provided")
-        updated = await self._api.update_sensor_public(
-            self.id, humidity_settings=settings
+        return await self._write(
+            self._api.update_sensor_public(self.id, humidity_settings=settings)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_light_settings(
         self,
@@ -1811,9 +1766,9 @@ class PublicSensor(PublicDeviceModel):
             settings["margin"] = margin
         if not settings:
             raise BadRequest("At least one parameter must be provided")
-        updated = await self._api.update_sensor_public(self.id, light_settings=settings)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(
+            self._api.update_sensor_public(self.id, light_settings=settings)
+        )
 
     async def set_motion_settings(
         self,
@@ -1838,11 +1793,9 @@ class PublicSensor(PublicDeviceModel):
             )
         if not settings:
             raise BadRequest("At least one parameter must be provided")
-        updated = await self._api.update_sensor_public(
-            self.id, motion_settings=settings
+        return await self._write(
+            self._api.update_sensor_public(self.id, motion_settings=settings)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_glass_break_settings(
         self,
@@ -1867,42 +1820,36 @@ class PublicSensor(PublicDeviceModel):
             )
         if not settings:
             raise BadRequest("At least one parameter must be provided")
-        updated = await self._api.update_sensor_public(
-            self.id, glass_break_settings=settings
+        return await self._write(
+            self._api.update_sensor_public(self.id, glass_break_settings=settings)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_alarm(self, enabled: bool) -> PublicSensor:
         """Toggle the (audio) alarm detection setting via the public API."""
         alarm_settings: PublicSensorAlarmSettings = {"isEnabled": enabled}
-        updated = await self._api.update_sensor_public(
-            self.id, alarm_settings=alarm_settings
+        return await self._write(
+            self._api.update_sensor_public(self.id, alarm_settings=alarm_settings)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_schedule_mode(self, mode: SensorScheduleMode) -> PublicSensor:
         """Set the arm-schedule mode via the public API."""
-        updated = await self._api.update_sensor_public(self.id, schedule_mode=mode)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(
+            self._api.update_sensor_public(self.id, schedule_mode=mode)
+        )
 
     async def set_arm_profile_ids(self, arm_profile_ids: list[str]) -> PublicSensor:
         """Set the arm-profile ids associated with the sensor via the public API."""
-        updated = await self._api.update_sensor_public(
-            self.id, arm_profile_ids=arm_profile_ids
+        return await self._write(
+            self._api.update_sensor_public(self.id, arm_profile_ids=arm_profile_ids)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_custom_sensitivity_when_armed(self, enabled: bool) -> PublicSensor:
         """Toggle custom armed sensitivity via the public API."""
-        updated = await self._api.update_sensor_public(
-            self.id, has_custom_sensitivity_when_armed=enabled
+        return await self._write(
+            self._api.update_sensor_public(
+                self.id, has_custom_sensitivity_when_armed=enabled
+            )
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_motion_status(self, enabled: bool) -> PublicSensor:
         """Toggle motion detection via the public API."""
@@ -1952,39 +1899,27 @@ class PublicChime(PublicDeviceModel):
                 return rs
         return None
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        raise BadRequest(
-            "Chime mutations must go through the dedicated public API helpers "
-            "(update_chime_public)."
-        )
-
     async def set_name(self, name: str) -> PublicChime:
         """Set the chime name via the public API."""
-        updated = await self._api.update_chime_public(self.id, name=name)
-        self._apply_from_response(updated)
-        return self
+        return await self._write(self._api.update_chime_public(self.id, name=name))
 
     async def set_camera_ids(self, camera_ids: list[str]) -> PublicChime:
         """Set the paired doorbells via the public API."""
         # Held so a concurrent ring-settings setter cannot build its body from
         # the pre-pairing ``ring_settings``.
         async with self._update_sync.lock:
-            updated = await self._api.update_chime_public(
-                self.id, camera_ids=camera_ids
+            return await self._write(
+                self._api.update_chime_public(self.id, camera_ids=camera_ids)
             )
-            self._apply_from_response(updated)
-        return self
 
     async def set_ring_settings(
         self,
         ring_settings: list[PublicApiChimeRingSettingRequest],
     ) -> PublicChime:
         """Replace the full per-camera ring settings via the public API."""
-        updated = await self._api.update_chime_public(
-            self.id, ring_settings=ring_settings
+        return await self._write(
+            self._api.update_chime_public(self.id, ring_settings=ring_settings)
         )
-        self._apply_from_response(updated)
-        return self
 
     async def set_volume_for_camera(self, camera_id: str, level: int) -> PublicChime:
         """Set the ring volume for one paired camera via the public API."""
@@ -1994,9 +1929,9 @@ class PublicChime(PublicDeviceModel):
         # other (last PATCH wins).
         async with self._update_sync.lock:
             body = self._ring_settings_body(camera_id, volume=level)
-            updated = await self._api.update_chime_public(self.id, ring_settings=body)
-            self._apply_from_response(updated)
-        return self
+            return await self._write(
+                self._api.update_chime_public(self.id, ring_settings=body)
+            )
 
     async def set_repeat_times_for_camera(
         self, camera_id: str, value: int
@@ -2005,9 +1940,9 @@ class PublicChime(PublicDeviceModel):
         value = _coerce_public_int("repeat_times", value, _PUBLIC_RING_REPEAT_RANGE)
         async with self._update_sync.lock:
             body = self._ring_settings_body(camera_id, repeat_times=value)
-            updated = await self._api.update_chime_public(self.id, ring_settings=body)
-            self._apply_from_response(updated)
-        return self
+            return await self._write(
+                self._api.update_chime_public(self.id, ring_settings=body)
+            )
 
     async def set_volume_for_all_cameras(self, level: int) -> PublicChime:
         """Set the ring volume for every paired camera via the public API."""
@@ -2016,9 +1951,9 @@ class PublicChime(PublicDeviceModel):
             if not self.ring_settings:
                 return self
             body = self._ring_settings_body(None, volume=level)
-            updated = await self._api.update_chime_public(self.id, ring_settings=body)
-            self._apply_from_response(updated)
-        return self
+            return await self._write(
+                self._api.update_chime_public(self.id, ring_settings=body)
+            )
 
     async def set_repeat_times_for_all_cameras(self, value: int) -> PublicChime:
         """Set the ring repeat count for every paired camera via the public API."""
@@ -2027,9 +1962,9 @@ class PublicChime(PublicDeviceModel):
             if not self.ring_settings:
                 return self
             body = self._ring_settings_body(None, repeat_times=value)
-            updated = await self._api.update_chime_public(self.id, ring_settings=body)
-            self._apply_from_response(updated)
-        return self
+            return await self._write(
+                self._api.update_chime_public(self.id, ring_settings=body)
+            )
 
     def _ring_settings_body(
         self,
@@ -2107,17 +2042,6 @@ class Siren(PublicDeviceModel):
     connection_type: SirenConnectionType
     wireless_connection_state: PublicWirelessConnectionState | None = None
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        # The generic private-API mutation path (``queue_update`` /
-        # ``save_device``) does not know how to route patches to the Public
-        # Integration endpoints; consumers must use the dedicated
-        # ``update_siren_public`` / ``play`` / ``stop`` / ``test_sound``
-        # helpers instead.
-        raise BadRequest(
-            "Siren mutations must go through the dedicated public API helpers "
-            "(e.g. play/stop/set_name/set_volume/set_status_light)."
-        )
-
     @property
     def is_active(self) -> bool:
         """
@@ -2149,13 +2073,15 @@ class Siren(PublicDeviceModel):
         await self._api.test_siren_sound_public(self.id, volume=volume)
 
     async def set_name(self, name: str) -> Siren:
-        return await self._api.update_siren_public(self.id, name=name)
+        return await self._write(self._api.update_siren_public(self.id, name=name))
 
     async def set_volume(self, volume: int) -> Siren:
-        return await self._api.update_siren_public(self.id, volume=volume)
+        return await self._write(self._api.update_siren_public(self.id, volume=volume))
 
     async def set_status_light(self, enabled: bool) -> Siren:
-        return await self._api.update_siren_public(self.id, led_is_enabled=enabled)
+        return await self._write(
+            self._api.update_siren_public(self.id, led_is_enabled=enabled)
+        )
 
 
 class PublicRelayOutput(ProtectBaseObject):
@@ -2194,15 +2120,6 @@ class Relay(PublicDeviceModel):
     inputs: list[PublicRelayInput]
     wireless_connection_state: PublicWirelessConnectionState | None = None
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        # See :meth:`Siren._api_update` — consumers must use
-        # ``update_relay_public`` / ``activate_relay_output_public`` (or the
-        # helper methods on this class).
-        raise BadRequest(
-            "Relay mutations must go through the dedicated public API helpers "
-            "(e.g. activate_output/set_name/set_status_light)."
-        )
-
     def get_output(self, output_id: int) -> PublicRelayOutput | None:
         """Return the output with the given id, or ``None`` if not found."""
         for out in self.outputs:
@@ -2238,10 +2155,12 @@ class Relay(PublicDeviceModel):
         )
 
     async def set_name(self, name: str) -> Relay:
-        return await self._api.update_relay_public(self.id, name=name)
+        return await self._write(self._api.update_relay_public(self.id, name=name))
 
     async def set_status_light(self, enabled: bool) -> Relay:
-        return await self._api.update_relay_public(self.id, led_is_enabled=enabled)
+        return await self._write(
+            self._api.update_relay_public(self.id, led_is_enabled=enabled)
+        )
 
 
 class PublicFobFeatureFlags(ProtectBaseObject):
@@ -2320,26 +2239,23 @@ class Speaker(PublicDeviceModel):
     speaker_state: PublicSpeakerState
     feature_flags: PublicSpeakerFeatureFlags
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        # See :meth:`Siren._api_update` — consumers must use
-        # ``update_speaker_public`` / ``test_speaker_sound_public`` (or the
-        # helper methods on this class).
-        raise BadRequest(
-            "Speaker mutations must go through the dedicated public API helpers "
-            "(e.g. set_name/set_volume/set_mic_volume/set_mic_enabled/test_sound)."
-        )
-
     async def set_name(self, name: str) -> Speaker:
-        return await self._api.update_speaker_public(self.id, name=name)
+        return await self._write(self._api.update_speaker_public(self.id, name=name))
 
     async def set_volume(self, volume: int) -> Speaker:
-        return await self._api.update_speaker_public(self.id, volume=volume)
+        return await self._write(
+            self._api.update_speaker_public(self.id, volume=volume)
+        )
 
     async def set_mic_volume(self, mic_volume: int) -> Speaker:
-        return await self._api.update_speaker_public(self.id, mic_volume=mic_volume)
+        return await self._write(
+            self._api.update_speaker_public(self.id, mic_volume=mic_volume)
+        )
 
     async def set_mic_enabled(self, enabled: bool) -> Speaker:
-        return await self._api.update_speaker_public(self.id, is_mic_enabled=enabled)
+        return await self._write(
+            self._api.update_speaker_public(self.id, is_mic_enabled=enabled)
+        )
 
     async def test_sound(self, volume: int | None = None) -> None:
         """Test the speaker sound at the given volume."""
@@ -2477,18 +2393,15 @@ class LinkStation(PublicDeviceModel):
             return self.device_type
         return "Alarm Hub" if self.is_alarm_hub else "Link Station"
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        raise BadRequest(
-            "LinkStation mutations must go through the dedicated public API helpers "
-            "(update_link_station_public / update_alarm_hub_public / "
-            "trigger_alarm_hub_output_public)."
-        )
-
     async def set_name(self, name: str) -> LinkStation:
         """Rename via the matching endpoint for the device's role."""
         if self.is_alarm_hub:
-            return await self._api.update_alarm_hub_public(self.id, name=name)
-        return await self._api.update_link_station_public(self.id, name=name)
+            return await self._write(
+                self._api.update_alarm_hub_public(self.id, name=name)
+            )
+        return await self._write(
+            self._api.update_link_station_public(self.id, name=name)
+        )
 
     async def trigger_output(
         self,
@@ -2916,14 +2829,8 @@ class PublicBridge(PublicDeviceModel):
     clients: list[str]
     max_clients: int
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        raise BadRequest(
-            "Bridge mutations must go through the dedicated public API helpers "
-            "(update_bridge_public)."
-        )
-
     async def set_name(self, name: str) -> PublicBridge:
-        return await self._api.update_bridge_public(self.id, name=name)
+        return await self._write(self._api.update_bridge_public(self.id, name=name))
 
 
 class PublicViewer(PublicDeviceModel):
@@ -2956,17 +2863,13 @@ class PublicViewer(PublicDeviceModel):
             return None
         return self._api.public_bootstrap.liveviews.get(self.liveview_id)
 
-    async def _api_update(self, data: dict[str, Any]) -> None:
-        raise BadRequest(
-            "Viewer mutations must go through the dedicated public API helpers "
-            "(update_viewer_public)."
-        )
-
     async def set_name(self, name: str) -> PublicViewer:
-        return await self._api.update_viewer_public(self.id, name=name)
+        return await self._write(self._api.update_viewer_public(self.id, name=name))
 
     async def set_liveview(self, liveview_id: str | None) -> PublicViewer:
-        return await self._api.update_viewer_public(self.id, liveview=liveview_id)
+        return await self._write(
+            self._api.update_viewer_public(self.id, liveview=liveview_id)
+        )
 
 
 class PublicUser(ProtectModelWithId):

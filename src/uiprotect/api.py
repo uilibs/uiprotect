@@ -4669,6 +4669,8 @@ class ProtectApiClient(BaseApiClient):
         if twin is obj:  # pragma: no cover - a fresh response is never the cached obj
             return
         twin._apply_from_response(obj)
+        if isinstance(twin, Siren):
+            self._schedule_siren_off(twin.id)
 
     @public_get("/v1/sirens", items=Siren)
     async def get_sirens_public(self) -> list[Siren]:
@@ -4705,7 +4707,9 @@ class ProtectApiClient(BaseApiClient):
             json=body,
             public_api=True,
         )
-        return Siren.from_unifi_dict(**result, api=self)
+        siren = Siren.from_unifi_dict(**result, api=self)
+        self._write_through_public_twin(siren)
+        return siren
 
     async def play_siren_public(
         self, siren_id: str, *, duration: SirenDuration | int | None = None
@@ -4781,7 +4785,9 @@ class ProtectApiClient(BaseApiClient):
             json=body,
             public_api=True,
         )
-        return Relay.from_unifi_dict(**result, api=self)
+        relay = Relay.from_unifi_dict(**result, api=self)
+        self._write_through_public_twin(relay)
+        return relay
 
     async def activate_relay_output_public(
         self,
