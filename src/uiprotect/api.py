@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import logging
 import math
@@ -1811,6 +1812,11 @@ class ProtectApiClient(BaseApiClient):
     # ``update_public`` was running, so the membership diff does not
     # announce the same change a second time. ``None`` outside a prime.
     _public_membership_seen: set[tuple[ModelType, str]] | None = None
+    # Devices the running ``update_public`` merge dropped, so a ``remove``
+    # frame it replays still carries the object. ``None`` outside a prime.
+    _public_dropped: dict[tuple[ModelType | None, str], ProtectModelWithId] | None = (
+        None
+    )
     # Cached objects the library wrote from a successful request while
     # ``update_public`` was running, keyed by id; its fetch may predate the
     # write, so it does not merge into them. ``None`` outside a prime.
@@ -2235,6 +2241,8 @@ class ProtectApiClient(BaseApiClient):
                     results = self._public_bootstrap.process_devices_ws_messages(
                         self, data
                     )
+                if action_type == "remove" and self._public_dropped:
+                    results = self._with_dropped_objects(results)
                 for result in results:
                     self._sync_device_fetch(
                         model_type,
@@ -2311,14 +2319,30 @@ class ProtectApiClient(BaseApiClient):
         seen = self._public_membership_seen
         if seen is None or result.model_type is None:
             return
-        # A frame without the object (an ``add`` whose model could not be
-        # built, or a ``remove`` replayed after the merge already dropped the
-        # device) announces nothing a subscriber can act on, so it must not
-        # suppress the fetch diff's own announcement for the same device.
-        if (action_type == "remove" and result.old_obj is not None) or (
+        # An ``add`` whose model could not be built announces nothing a
+        # subscriber can act on, so it must not suppress the fetch diff's own
+        # announcement for the same device.
+        if action_type == "remove" or (
             action_type == "add" and result.new_obj is not None
         ):
             seen.add((result.model_type, str(result.item.get("id", ""))))
+
+    def _with_dropped_objects(
+        self, results: list[DeviceWSResult]
+    ) -> list[DeviceWSResult]:
+        """Give replayed ``remove`` results the device the running merge dropped."""
+        dropped = cast(
+            "dict[tuple[ModelType | None, str], ProtectModelWithId]",
+            self._public_dropped,
+        )
+        replaced: list[DeviceWSResult] = []
+        for result in results:
+            key = (result.model_type, str(result.item.get("id", "")))
+            if result.old_obj is None and (obj := dropped.get(key)) is not None:
+                replaced.append(dataclasses.replace(result, old_obj=obj))
+            else:
+                replaced.append(result)
+        return replaced
 
     def _record_public_write(self, obj: PublicIdentifiedModel) -> None:
         """Keep a running ``update_public`` from merging into cached ``obj``."""
@@ -5885,6 +5909,7 @@ class ProtectApiClient(BaseApiClient):
             )
         finally:
             self._public_membership_seen = None
+            self._public_dropped = None
             self._public_writes = None
         return pb
 
@@ -5945,6 +5970,9 @@ class ProtectApiClient(BaseApiClient):
             diffs, merged, store_changes = self._apply_public_fetch_results(
                 pb, endpoints, results, store_writes
             )
+            self._public_dropped = {
+                (obj.model, obj.id): obj for diff in diffs for obj in diff.removed
+            }
             # Read before the replay below: a replayed frame can release a held
             # sensor, whose ``add`` carries the full state.
             held_sensors = frozenset(self._sensor_add_pending)
