@@ -244,14 +244,13 @@ async def test_update_method_during_refresh_keeps_new_value(
 
 
 @pytest.mark.asyncio()
-async def test_siren_response_arms_expiry_timer(
-    protect_client: ProtectApiClient,
+@pytest.mark.parametrize("via_setter", [False, True])
+async def test_siren_response_keeps_run_state(
+    protect_client: ProtectApiClient, via_setter: bool
 ) -> None:
-    """A PATCH response of a running siren arms its expiry announcement."""
+    """A PATCH response reporting idle leaves a running siren's status and timer."""
     family = _FAMILIES["siren"]
     siren_id = family.payload["id"]
-    await _prime_with(protect_client, family)
-    assert siren_id not in protect_client._siren_off_tasks
     running = {
         **family.payload,
         "sirenStatus": {
@@ -260,11 +259,30 @@ async def test_siren_response_arms_expiry_timer(
             "duration": 30000,
         },
     }
-    _respond(protect_client, running)
+    await _prime_with(protect_client, family._replace(payload=running))
+    siren = protect_client.public_bootstrap.sirens[siren_id]
+    protect_client._schedule_siren_off(siren_id)
+    timer = protect_client._siren_off_tasks.get(siren_id)
+    assert timer is not None
+    status = siren.siren_status
+    new_volume = siren.volume + 1
+    mock = AsyncMock(
+        return_value={
+            **deepcopy(family.payload),
+            "volume": new_volume,
+            "sirenStatus": {"isActive": False},
+        }
+    )
+    protect_client.api_request_obj = mock  # type: ignore[method-assign]
 
-    await protect_client.update_siren_public(siren_id, name=NEW_NAME)
+    if via_setter:
+        await siren.set_volume(new_volume)
+    else:
+        await protect_client.update_siren_public(siren_id, volume=new_volume)
 
-    assert siren_id in protect_client._siren_off_tasks
+    assert siren.volume == new_volume
+    assert siren.siren_status is status
+    assert protect_client._siren_off_tasks.get(siren_id) is timer
     protect_client._siren_off_tasks.cancel_all()
 
 

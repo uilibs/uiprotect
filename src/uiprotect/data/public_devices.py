@@ -481,6 +481,9 @@ class PublicIdentifiedModel(ProtectModelWithId):
     # (inherited from :class:`~uiprotect.data.base.ProtectModelWithId`) is what
     # serializes the read-modify-write setters — no separate lock is introduced.
     _WRITE_THROUGH_SKIP: ClassVar[frozenset[str]] = frozenset({"id"})
+    # Fields a PATCH cannot change: only frames and refetches write them, so a
+    # PATCH response older than a frame cannot roll them back.
+    _RUN_STATE: ClassVar[frozenset[str]] = frozenset()
 
     # Present on newer firmware; older consoles omit both, so they default to
     # ``None`` and ``from_unifi_dict`` must not raise on the old shape.
@@ -525,7 +528,7 @@ class PublicIdentifiedModel(ProtectModelWithId):
 
     def _apply_from_response(self, response: Self) -> None:
         """Merge a PATCH response and protect this object from a running refresh."""
-        self._merge_from_response(response)
+        self._merge_from_response(response, keep=type(self)._RUN_STATE)
         if self._api is not None:
             self._api._record_public_write(self)
 
@@ -2034,6 +2037,7 @@ class Siren(PublicDeviceModel):
     """Public API siren device."""
 
     _MODEL_NAME: ClassVar[str] = "Siren"
+    _RUN_STATE: ClassVar[frozenset[str]] = frozenset({"siren_status"})
     model: ModelType | None = ModelType.SIREN
     name: str
     volume: int

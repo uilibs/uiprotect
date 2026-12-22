@@ -4669,8 +4669,6 @@ class ProtectApiClient(BaseApiClient):
         if twin is obj:  # pragma: no cover - a fresh response is never the cached obj
             return
         twin._apply_from_response(obj)
-        if isinstance(twin, Siren):
-            self._schedule_siren_off(twin.id)
 
     @public_get("/v1/sirens", items=Siren)
     async def get_sirens_public(self) -> list[Siren]:
