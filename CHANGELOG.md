@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.10 (2026-12-22)
+
+### Bug fixes
+
+
+- Isolate subscribers from each other ([`fe45ea0`](https://github.com/uilibs/uiprotect/commit/fe45ea0e4d74d4efc23e548ecf925eb91635b1e6))
+
+
 ## v25.9.9 (2026-12-22)
 
 ### Bug fixes
