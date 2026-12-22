@@ -1,3 +1,6 @@
+Pull requests are created by the repository bot from issues. Please open an
+issue instead, unless a maintainer asked you for this pull request.
+
 <!--
   😀 Wonderful!  Thank you for opening a pull request.
 
@@ -28,13 +31,14 @@
 <!--
   Please make sure to review and check all of the following to merge this PR.
 
-  The first item is required: pull requests without an agreed approach are closed.
+  The first two items are required: other pull requests are closed.
   The others may be unchecked when this PR is created.
 
   If an item is not applicable, you can add "N/A" to the end.
 -->
 
-- [ ] The approach was agreed with a maintainer in an issue: #0000
+- [ ] I have read the [contributing notes in the README](https://github.com/uilibs/uiprotect#contributing)
+- [ ] A maintainer asked for this pull request in an issue: #0000
 - [ ] Code is up-to-date with the `main` branch
 - [ ] This pull request follows the [contributing guidelines](https://github.com/uilibs/uiprotect/blob/main/CONTRIBUTING.md).
 - [ ] This pull request links relevant issues as `Fixes #0000`

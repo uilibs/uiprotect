@@ -1,5 +1,7 @@
 # Contributing
 
+**Please open an issue, not a pull request.** Pull requests are created by the repository bot from issues, after a maintainer has agreed on the approach. Open one yourself only if a maintainer asked you to in the issue. See the ["Contributing" section of the README](https://github.com/uilibs/uiprotect#contributing).
+
 Contributions are welcome, and they are greatly appreciated! Every little helps, and credit will always be given.
 
 You can contribute in many ways:
@@ -13,14 +15,6 @@ Report bugs to [our issue page][gh-issues]. If you are reporting a bug, please i
 - Your operating system name and version.
 - Any details about your local setup that might be helpful in troubleshooting.
 - Detailed steps to reproduce the bug.
-
-### Fix Bugs
-
-Look through the GitHub issues for bugs. Anything tagged with "bug" and "help wanted" is open to whoever wants to implement it.
-
-### Implement Features
-
-Look through the GitHub issues for features. Anything tagged with "enhancement" and "help wanted" is open to whoever wants to implement it.
 
 ### Write Documentation
 
@@ -93,7 +87,7 @@ Ready to contribute? Here's how to set yourself up for local development.
 
    Note: PRs are squash-merged, so the **pull request title** is what lands on `main` and must follow [the conventional commits](https://www.conventionalcommits.org). We run [`amannn/action-semantic-pull-request`](https://github.com/amannn/action-semantic-pull-request) on CI to validate the PR title. Per-commit messages on the PR branch are not linted.
 
-8. Submit a pull request through the GitHub website or using the GitHub CLI (if you have it installed):
+8. If a maintainer asked you for a pull request, submit it through the GitHub website or using the GitHub CLI (if you have it installed):
 
    ```shell
    $ gh pr create --fill
@@ -101,7 +95,7 @@ Ready to contribute? Here's how to set yourself up for local development.
 
 ## Pull Request Guidelines
 
-We like to have the pull request open as soon as possible, that's a great place to discuss any piece of work, even unfinished. You can use draft pull request if it's still a work in progress. Here are a few guidelines to follow:
+If a maintainer asked you for a pull request:
 
 1. Include tests for feature or bug fixes.
 2. Update the documentation for significant features.

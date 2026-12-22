@@ -231,12 +231,13 @@ The [usage docs](https://uiprotect.readthedocs.io/en/latest/usage/) describe eve
 
 ## Contributing
 
-Please **open an issue and agree on the approach before implementing** anything.
+**Please open an issue, not a pull request.** Pull requests are created by the
+repository bot from issues, after a maintainer has agreed on the approach. Open
+one yourself only if a maintainer asked you to in the issue.
 
 <a id="ai-contributions"></a>
 
-A maintainer decides on the issue and usually has a bot implement it, then
-reviews the result. The bot works from the architecture notes in
+A maintainer reviews the result. The bot works from the architecture notes in
 [`AGENTS.md`](https://github.com/uilibs/uiprotect/blob/main/AGENTS.md) and the
 test corpus. A pull request written without that context, by hand or with AI,
 usually costs more review than it saves, and every round waits on its author.
