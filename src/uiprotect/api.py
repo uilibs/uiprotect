@@ -45,6 +45,7 @@ from uiprotect.data.user import Keyring, Keyrings, UlpUser, UlpUsers
 from ._compat import cached_property
 from ._public_api import public_get, public_patch, public_post
 from ._rate_limit import PublicApiRateLimiter
+from ._task_map import TaskMap
 from .data import (
     NVR,
     ArmProfile,
@@ -685,24 +686,28 @@ class BaseApiClient:
         self._ws_receive_timeout = ws_receive_timeout
         self._loaded_session = False
         self._update_task: asyncio.Task[Bootstrap | None] | None = None
+        # Background work for single devices started by websocket frames.
+        # Cleared on a close and while the devices websocket is not CONNECTED,
+        # so frames replayed after either start nothing new.
+        self._background_work_allowed = True
         # Per-camera background RTSPS-stream refresh tasks, keyed by camera id.
         # Per-instance (never a class-level mutable default — one process can
-        # drive several consoles). Cancelled in :meth:`close_session`.
-        self._rtsps_refresh_tasks: dict[str, asyncio.Task[None]] = {}
+        # drive several consoles).
+        self._rtsps_refresh_tasks = TaskMap(self._is_background_work_allowed)
         # Per-siren timers announcing the end of a timed run, keyed by siren id.
-        # Per-instance for the same reason as above; cancelled in
-        # :meth:`close_session` and on a devices-websocket disconnect.
-        self._siren_off_tasks: dict[str, asyncio.Task[None]] = {}
-        # Sensor fetches filling in what the devices WS leaves out, with the
-        # ``state`` each was started for.
-        self._sensor_fetch_tasks: dict[str, tuple[asyncio.Task[None], str | None]] = {}
+        # Also cancelled on a devices-websocket disconnect.
+        self._siren_off_tasks = TaskMap(self._is_background_work_allowed)
+        # Sensor fetches filling in what the devices WS leaves out.
+        self._sensor_fetch_tasks = TaskMap(self._is_background_work_allowed)
+        # The ``state`` each running sensor fetch was started for.
+        self._sensor_fetch_states: dict[str, str | None] = {}
         # Failed fetches by sensor id and ``state``: no refetch until it changes.
         self._sensor_fetch_failed: dict[str, str | None] = {}
         # Cached sensors whose devices-WS ``add`` is held until they are complete.
         self._sensor_add_pending: set[str] = set()
         # Fetches of unknown devices the devices WS reports CONNECTED, kept
         # until their response is handled.
-        self._device_fetch_tasks: dict[str, asyncio.Task[None]] = {}
+        self._device_fetch_tasks = TaskMap(self._is_background_work_allowed)
         # Devices whose fetch brought no device: no refetch until their
         # ``state`` changes, a ``remove`` arrives or the devices WS disconnects.
         self._device_fetch_failed: set[str] = set()
@@ -908,13 +913,11 @@ class BaseApiClient:
 
     async def close_session(self) -> None:
         """Closing and deletes all client sessions."""
+        self._background_work_allowed = False
         await self._cancel_update_task()
         await self._cancel_public_resync_task()
         await self._cancel_public_refresh()
-        # First: a fetched device starts stream requests and siren timers.
-        await self._cancel_sensor_fetch_tasks()
-        await self._cancel_rtsps_refresh_tasks()
-        await self._cancel_siren_off_tasks()
+        await self._cancel_background_tasks()
         await self._stop_talkback_streams()
         if self._session is not None:
             await self._session.close()
@@ -926,9 +929,10 @@ class BaseApiClient:
 
     async def close_public_api_session(self) -> None:
         """Closing and deletes public API client session."""
+        self._background_work_allowed = False
         await self._cancel_public_resync_task()
         await self._cancel_public_refresh()
-        await self._cancel_sensor_fetch_tasks()
+        await self._cancel_background_tasks()
         await self._stop_talkback_streams()
         if self._public_api_session is not None:
             await self._public_api_session.close()
@@ -1000,59 +1004,26 @@ class BaseApiClient:
             self._public_resync_retry_timer.cancel()
             self._public_resync_retry_timer = None
 
-    async def _cancel_rtsps_refresh_tasks(self) -> None:
-        """Cancel and await every pending background RTSPS refresh task."""
-        if not self._rtsps_refresh_tasks:
-            return
-        tasks = list(self._rtsps_refresh_tasks.values())
-        self._rtsps_refresh_tasks.clear()
-        for task in tasks:
-            task.cancel()
-        for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+    def _is_background_work_allowed(self) -> bool:
+        return self._background_work_allowed
 
-    def _cancel_all_siren_offs(self) -> list[asyncio.Task[None]]:
-        """Cancel every pending siren expiry announcement, returning the tasks."""
-        tasks = list(self._siren_off_tasks.values())
-        self._siren_off_tasks.clear()
-        for task in tasks:
-            task.cancel()
-        return tasks
-
-    async def _cancel_siren_off_tasks(self) -> None:
-        """Cancel and await every pending siren expiry announcement."""
-        for task in self._cancel_all_siren_offs():
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+    async def _cancel_background_tasks(self) -> None:
+        """Cancel and await every stream request, siren timer and device fetch."""
+        self._sensor_fetch_failed.clear()
+        self._sensor_fetch_states.clear()
+        self._device_fetch_failed.clear()
+        tasks = [
+            *self._sensor_fetch_tasks.cancel_all(),
+            *self._device_fetch_tasks.cancel_all(),
+            *self._rtsps_refresh_tasks.cancel_all(),
+            *self._siren_off_tasks.cancel_all(),
+        ]
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     def _cancel_device_fetch(self, device_id: str) -> None:
         """Cancel a device fetch and forget its failure."""
         self._device_fetch_failed.discard(device_id)
-        task = self._device_fetch_tasks.pop(device_id, None)
-        if task is not None:
-            task.cancel()
-
-    def _cancel_device_fetches(self) -> None:
-        """Cancel every device fetch and forget the failed ones."""
-        self._device_fetch_failed.clear()
-        tasks = list(self._device_fetch_tasks.values())
-        self._device_fetch_tasks.clear()
-        for task in tasks:
-            task.cancel()
-
-    async def _cancel_sensor_fetch_tasks(self) -> None:
-        """Cancel and await every pending background sensor and device fetch."""
-        self._sensor_fetch_failed.clear()
-        tasks = [
-            *(task for task, _state in self._sensor_fetch_tasks.values()),
-            *self._device_fetch_tasks.values(),
-        ]
-        self._sensor_fetch_tasks.clear()
-        self._cancel_device_fetches()
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        self._device_fetch_tasks.cancel(device_id)
 
     def set_header(self, key: str, value: str | None) -> None:
         """Set header."""
@@ -1657,6 +1628,7 @@ class BaseApiClient:
 
     async def async_disconnect_ws(self) -> None:
         """Disconnect from Websocket."""
+        self._background_work_allowed = False
         if self._private_websocket:
             websocket = self._get_websocket()
             websocket.stop()
@@ -1685,7 +1657,7 @@ class BaseApiClient:
         if external_arm_websocket is not None:
             external_arm_websocket.stop()
             await external_arm_websocket.wait_closed()
-        await self._cancel_sensor_fetch_tasks()
+        await self._cancel_background_tasks()
 
     def _process_ws_message(self, msg: aiohttp.WSMessage) -> None:
         raise NotImplementedError
@@ -3186,6 +3158,7 @@ class ProtectApiClient(BaseApiClient):
         # the window is deferred to one trailing refresh at its end, never
         # dropped, so a reconnect storm collapses into a single refresh.
         if state is WebsocketState.CONNECTED:
+            self._background_work_allowed = True
             # Re-arm the siren timers from the cached status immediately: the
             # resync that would refresh it may be deferred by the debounce,
             # while the deadlines already in hand stay valid across the gap.
@@ -3221,13 +3194,17 @@ class ProtectApiClient(BaseApiClient):
                         )
                 self._flush_stale_events_on_reconnect()
         else:
+            # Frames replayed from now on start nothing: the reconnect resync
+            # covers them, from data that is live again.
+            self._background_work_allowed = False
             # The cached siren status stops being live once the frames do, so
             # the armed expiry timers stop being trustworthy. Drop them; the
             # reconnect resync re-arms from the refreshed snapshot.
-            self._cancel_all_siren_offs()
+            self._siren_off_tasks.cancel_all()
             # The reconnect resync covers the gap, and the state a fetch was
             # started for may be outdated by then.
-            self._cancel_device_fetches()
+            self._device_fetch_failed.clear()
+            self._device_fetch_tasks.cancel_all()
 
         for sub in self._devices_ws_state_subscriptions:
             try:
@@ -3358,8 +3335,8 @@ class ProtectApiClient(BaseApiClient):
         existing = self._rtsps_refresh_tasks.get(camera_id)
         if existing is not None and not existing.done():
             return
-        self._rtsps_refresh_tasks[camera_id] = asyncio.create_task(
-            self._refresh_camera_rtsps(camera_id)
+        self._rtsps_refresh_tasks.start(
+            camera_id, self._refresh_camera_rtsps, camera_id
         )
 
     async def _refresh_camera_rtsps(self, camera_id: str) -> None:
@@ -3401,7 +3378,8 @@ class ProtectApiClient(BaseApiClient):
                 if streams != initial:
                     self.emit_devices_message(self._build_rtsps_update(camera, streams))
         finally:
-            self._rtsps_refresh_tasks.pop(camera_id, None)
+            if self._rtsps_refresh_tasks.get(camera_id) is asyncio.current_task():
+                del self._rtsps_refresh_tasks[camera_id]
 
     @staticmethod
     def _build_rtsps_update(
@@ -3422,9 +3400,7 @@ class ProtectApiClient(BaseApiClient):
 
     def _cancel_rtsps_refresh(self, camera_id: str) -> None:
         """Cancel a pending background RTSPS refresh for a camera, if any."""
-        task = self._rtsps_refresh_tasks.pop(camera_id, None)
-        if task is not None and not task.done():
-            task.cancel()
+        self._rtsps_refresh_tasks.cancel(camera_id)
 
     def _schedule_siren_off(self, siren_id: str) -> None:
         """
@@ -3434,7 +3410,8 @@ class ProtectApiClient(BaseApiClient):
         derived from ``sirenStatus`` is the only signal there is. Any timer
         already armed for the siren is dropped first: the newest status wins.
         An idle siren (no ``turn_off_at``) simply disarms, and so does a call
-        from outside a running event loop.
+        from outside a running event loop or while background work is not
+        allowed.
         """
         pb = self._public_bootstrap
         siren = pb.sirens.get(siren_id) if pb is not None else None
@@ -3444,20 +3421,16 @@ class ProtectApiClient(BaseApiClient):
         turn_off_at = siren.siren_status.turn_off_at
         if turn_off_at is None:
             return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            # ``process_devices_ws_message`` is synchronous and may be driven
-            # from outside the loop; a caller with no loop cannot be served a
-            # timer anyway.
-            _LOGGER.debug("No running event loop, siren %s expiry not armed", siren_id)
-            return
         delay = (turn_off_at - datetime.now(UTC)).total_seconds()
         # A deadline already in the past still goes through the task rather
         # than announcing inline, so the synthetic frame lands *after* the
         # frame that revealed the expired run instead of ahead of it.
-        self._siren_off_tasks[siren_id] = loop.create_task(
-            self._announce_siren_off_at(siren_id, turn_off_at, max(delay, 0.0))
+        self._siren_off_tasks.start(
+            siren_id,
+            self._announce_siren_off_at,
+            siren_id,
+            turn_off_at,
+            max(delay, 0.0),
         )
 
     async def _announce_siren_off_at(
@@ -3508,9 +3481,7 @@ class ProtectApiClient(BaseApiClient):
 
     def _cancel_siren_off(self, siren_id: str) -> None:
         """Cancel a pending siren expiry announcement, if any."""
-        task = self._siren_off_tasks.pop(siren_id, None)
-        if task is not None and not task.done():
-            task.cancel()
+        self._siren_off_tasks.cancel(siren_id)
 
     def _sync_sensor_fetch(
         self,
@@ -3522,26 +3493,23 @@ class ProtectApiClient(BaseApiClient):
     ) -> None:
         """Track a sensor's reported ``state``; with ``fetch``, fetch it in the background."""
         failed = self._sensor_fetch_failed
-        pending = self._sensor_fetch_tasks.get(sensor_id)
+        pending = sensor_id in self._sensor_fetch_tasks
         if state is not None:
             if failed.get(sensor_id, state) != state:
                 del failed[sensor_id]
-            if pending is not None and pending[1] != state:
-                del self._sensor_fetch_tasks[sensor_id]
-                pending[0].cancel()
-                pending = None
-        if not fetch or pending is not None or sensor_id in failed:
+            if pending and self._sensor_fetch_states[sensor_id] != state:
+                self._sensor_fetch_tasks.cancel(sensor_id)
+                del self._sensor_fetch_states[sensor_id]
+                pending = False
+        if not fetch or pending or sensor_id in failed:
             return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            # ``process_devices_ws_message`` may be driven from outside the loop.
-            _LOGGER.debug("No running event loop, sensor %s not fetched", sensor_id)
-            return
-        self._sensor_fetch_tasks[sensor_id] = (
-            loop.create_task(self._fetch_sensor(pb, sensor_id, state)),
-            state,
-        )
+        if (
+            self._sensor_fetch_tasks.start(
+                sensor_id, self._fetch_sensor, pb, sensor_id, state
+            )
+            is not None
+        ):
+            self._sensor_fetch_states[sensor_id] = state
 
     async def _fetch_sensor(
         self, pb: PublicBootstrap, sensor_id: str, state: str | None
@@ -3563,9 +3531,9 @@ class ProtectApiClient(BaseApiClient):
             if pb is self._public_bootstrap:
                 self._apply_fetched_sensor(pb, sensor_id, cached, sensor, state)
         finally:
-            pending = self._sensor_fetch_tasks.get(sensor_id)
-            if pending is not None and pending[0] is asyncio.current_task():
+            if self._sensor_fetch_tasks.get(sensor_id) is asyncio.current_task():
                 del self._sensor_fetch_tasks[sensor_id]
+                del self._sensor_fetch_states[sensor_id]
         if pb is self._public_bootstrap:
             self._release_pending_sensor(pb, sensor_id, state)
 
@@ -3670,8 +3638,9 @@ class ProtectApiClient(BaseApiClient):
                 seen.add((ModelType.SENSOR, sensor_id))
             elif sensor._has_feature_flags():
                 self._announce_pending_sensor(pb, sensor)
-            elif (fetch := self._sensor_fetch_tasks.get(sensor_id)) is not None and (
-                fetch[1] == DeviceState.CONNECTED
+            elif (
+                sensor_id in self._sensor_fetch_tasks
+                and self._sensor_fetch_states[sensor_id] == DeviceState.CONNECTED
             ):
                 # REST lags the wire: the CONNECTED fetch outranks the snapshot's
                 # state and releases the sensor when it finishes.
@@ -3688,9 +3657,8 @@ class ProtectApiClient(BaseApiClient):
     def _cancel_sensor_fetch(self, sensor_id: str) -> None:
         """Cancel a pending background fetch for a sensor and forget its failure."""
         self._sensor_fetch_failed.pop(sensor_id, None)
-        pending = self._sensor_fetch_tasks.pop(sensor_id, None)
-        if pending is not None:
-            pending[0].cancel()
+        self._sensor_fetch_states.pop(sensor_id, None)
+        self._sensor_fetch_tasks.cancel(sensor_id)
 
     def _sync_device_fetch(
         self,
@@ -3715,14 +3683,8 @@ class ProtectApiClient(BaseApiClient):
             or device_id in self._device_fetch_failed
         ):
             return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            # ``process_devices_ws_message`` may be driven from outside the loop.
-            _LOGGER.debug("No running event loop, device %s not fetched", device_id)
-            return
-        self._device_fetch_tasks[device_id] = loop.create_task(
-            self._fetch_unknown_device(model_type, device_id)
+        self._device_fetch_tasks.start(
+            device_id, self._fetch_unknown_device, model_type, device_id
         )
 
     async def _fetch_unknown_device(
