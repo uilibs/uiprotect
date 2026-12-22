@@ -4705,7 +4705,9 @@ class ProtectApiClient(BaseApiClient):
             json=body,
             public_api=True,
         )
-        return Siren.from_unifi_dict(**result, api=self)
+        siren = Siren.from_unifi_dict(**result, api=self)
+        self._write_through_public_twin(siren)
+        return siren
 
     async def play_siren_public(
         self, siren_id: str, *, duration: SirenDuration | int | None = None
@@ -4781,7 +4783,9 @@ class ProtectApiClient(BaseApiClient):
             json=body,
             public_api=True,
         )
-        return Relay.from_unifi_dict(**result, api=self)
+        relay = Relay.from_unifi_dict(**result, api=self)
+        self._write_through_public_twin(relay)
+        return relay
 
     async def activate_relay_output_public(
         self,

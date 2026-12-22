@@ -587,11 +587,15 @@ releases.
 
 ## Device convenience setters (public API)
 
-Camera, light, sensor and chime devices from `public_bootstrap` expose `set_*`
-convenience methods that patch a single setting and write the server's response
-straight back into the cached device — so a **public-only client** (API key, no
+Every public device class (camera, light, sensor, chime, siren, relay, speaker,
+link station / alarm hub, bridge and viewer) exposes `set_*` convenience methods
+that patch a single setting, apply the server's response to the object they were
+called on and return that object — so a **public-only client** (API key, no
 username/password) can mutate a device without hand-building nested
-`update_*_public` bodies:
+`update_*_public` bodies. The client's `update_*_public` methods also apply the
+response to the device cached in `public_bootstrap` (a device that is not cached
+is not inserted, except bridges and viewers), and a concurrent `update_public()`
+does not bring the old value back:
 
 ```python
 await protect.update_public()
