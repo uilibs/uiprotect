@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import logging
 import math
@@ -408,6 +409,15 @@ def _public_update_frame(
         new_obj=obj,
         old_obj=previous,
     )
+
+
+def _with_dropped(
+    result: DeviceWSResult,
+    dropped: dict[tuple[ModelType | None, str], ProtectModelWithId],
+) -> DeviceWSResult:
+    """Give a replayed ``remove`` the device the running merge dropped."""
+    key = (result.model_type, str(result.item.get("id", "")))
+    return dataclasses.replace(result, old_obj=result.old_obj or dropped.get(key))
 
 
 def _sensor_flags_wire(sensor: PublicSensor) -> dict[str, Any]:
@@ -1811,6 +1821,11 @@ class ProtectApiClient(BaseApiClient):
     # ``update_public`` was running, so the membership diff does not
     # announce the same change a second time. ``None`` outside a prime.
     _public_membership_seen: set[tuple[ModelType, str]] | None = None
+    # Devices the running ``update_public`` merge dropped, so a ``remove``
+    # frame it replays still carries the object. ``None`` outside a prime.
+    _public_dropped: dict[tuple[ModelType | None, str], ProtectModelWithId] | None = (
+        None
+    )
     # Cached objects the library wrote from a successful request while
     # ``update_public`` was running, keyed by id; its fetch may predate the
     # write, so it does not merge into them. ``None`` outside a prime.
@@ -2235,6 +2250,8 @@ class ProtectApiClient(BaseApiClient):
                     results = self._public_bootstrap.process_devices_ws_messages(
                         self, data
                     )
+                if action_type == "remove" and (dropped := self._public_dropped):
+                    results = [_with_dropped(result, dropped) for result in results]
                 for result in results:
                     self._sync_device_fetch(
                         model_type,
@@ -5884,6 +5901,7 @@ class ProtectApiClient(BaseApiClient):
             )
         finally:
             self._public_membership_seen = None
+            self._public_dropped = None
             self._public_writes = None
         return pb
 
@@ -5944,6 +5962,9 @@ class ProtectApiClient(BaseApiClient):
             diffs, merged, store_changes = self._apply_public_fetch_results(
                 pb, endpoints, results, store_writes
             )
+            self._public_dropped = {
+                (obj.model, obj.id): obj for diff in diffs for obj in diff.removed
+            }
             # Read before the replay below: a replayed frame can release a held
             # sensor, whose ``add`` carries the full state.
             held_sensors = frozenset(self._sensor_add_pending)

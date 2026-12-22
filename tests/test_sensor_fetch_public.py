@@ -995,6 +995,32 @@ async def test_resync_dropping_pending_sensor_emits_no_remove() -> None:
 
 
 @pytest.mark.asyncio()
+async def test_remove_replayed_after_resync_dropping_pending_sensor_is_silent() -> None:
+    """A pending sensor removed mid-resync and absent from it announces nothing."""
+    client = _client()
+    messages = _capture(client)
+    _frame(client, "add", _payload(state="DISCONNECTED"))
+    _mock_resync(client, [])
+    release = asyncio.Event()
+
+    async def _sensors() -> list[PublicSensor]:
+        await release.wait()
+        return []
+
+    client.get_sensors_public = AsyncMock(  # type: ignore[method-assign]
+        side_effect=_sensors
+    )
+    resync = asyncio.create_task(client.update_public())
+    await asyncio.sleep(0)
+    _frame(client, "remove", {"id": SENSOR_ID, "modelKey": "sensor"})
+    release.set()
+    await resync
+
+    assert messages == []
+    assert client._sensor_add_pending == set()
+
+
+@pytest.mark.asyncio()
 async def test_add_replayed_after_resync_is_held_once() -> None:
     """An ``add`` buffered during a resync is held, not repeated by the fetch diff."""
     client = _client()
