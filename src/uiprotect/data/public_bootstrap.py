@@ -56,6 +56,7 @@ from .public_devices import (
     PublicCamera,
     PublicChime,
     PublicDeviceModel,
+    PublicIdentifiedModel,
     PublicLight,
     PublicLiveview,
     PublicNVR,
@@ -145,12 +146,14 @@ class DeviceWSResult:
 
 @dataclass(frozen=True, slots=True)
 class FetchDiff:
-    """Membership change a single :meth:`PublicBootstrap.apply_fetch_result` made."""
+    """Change a single :meth:`PublicBootstrap.apply_fetch_result` made."""
 
     # Attribute name of the store the diff applies to.
     attr: str
     added_ids: list[str]
     removed: list[ProtectModelWithId]
+    # Copies taken before the merge of every cached object the fetch merged into.
+    merged: list[PublicIdentifiedModel] = field(default_factory=list)
 
 
 PublicStoreName = Literal[
@@ -182,9 +185,10 @@ class PublicBootstrap:
     into the cache. If the websocket drops and reconnects, any messages
     emitted during the gap are lost. :class:`ProtectApiClient` automatically
     schedules an :meth:`~ProtectApiClient.update_public` refresh on
-    *reconnect* (the initial connect does not trigger a refresh), and
-    announces the devices that refresh added or removed as synthetic
-    devices-WS ``add``/``remove`` frames.
+    *reconnect* (the initial connect does not trigger a refresh), merges the
+    refetched devices into the cached objects, which stay the same objects,
+    and announces the devices that refresh added, removed or changed as
+    synthetic devices-WS ``add``/``remove``/``update`` frames.
     """
 
     # NVR metadata (populated by ``update_public``). Useful for HA's
@@ -397,27 +401,35 @@ class PublicBootstrap:
 
         Used by :meth:`ProtectApiClient.update_public` so that ``add``/
         ``update``/``remove`` WS messages arriving concurrently with the
-        HTTP fetch are not clobbered. IDs present in ``objs`` overwrite
-        the cache entry; IDs absent from ``objs`` but present in the
-        cache are removed.
+        HTTP fetch are not clobbered. A fetched object whose id is cached is
+        merged into the cached object, which keeps its identity, its private
+        state (open detections) and the fields in ``_WRITE_THROUGH_SKIP``
+        (streams); only ids the store lacks are inserted. IDs absent from
+        ``objs`` but present in the cache are removed.
 
-        The returned :class:`FetchDiff` reports which ids the merge added and
-        which objects it dropped, so the caller can announce them through the
-        devices websocket once the whole fetch has been applied.
+        The returned :class:`FetchDiff` reports which ids the merge added,
+        which objects it dropped and a pre-merge copy of each merged object,
+        so the caller can announce them through the devices websocket once
+        the whole fetch has been applied.
         """
-        store = cast("dict[str, ProtectModelWithId]", getattr(self, attr))
+        store = cast("dict[str, PublicIdentifiedModel]", getattr(self, attr))
         fetched_ids = {obj.id for obj in objs}
         # Remove objects no longer reported by the API.
-        removed = [
+        removed: list[ProtectModelWithId] = [
             store.pop(stale) for stale in [k for k in store if k not in fetched_ids]
         ]
-        added_ids = [obj.id for obj in objs if obj.id not in store]
-        # Upsert — newer fetched payload wins over in-place WS merges. This
-        # is the intended semantic because `update_public` is the ground
-        # truth at the moment it returns.
-        for obj in objs:
-            store[obj.id] = obj
-        return FetchDiff(attr, added_ids, removed)
+        added_ids: list[str] = []
+        merged: list[PublicIdentifiedModel] = []
+        # The fetched payload wins over in-place WS merges: ``update_public``
+        # is the ground truth at the moment it returns.
+        for obj in cast("Sequence[PublicIdentifiedModel]", objs):
+            if (cached := store.get(obj.id)) is None:
+                added_ids.append(obj.id)
+                store[obj.id] = obj
+                continue
+            merged.append(cached.model_copy())
+            cached._apply_from_response(obj)
+        return FetchDiff(attr, added_ids, removed, merged)
 
     def apply_store(
         self,

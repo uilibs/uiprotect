@@ -238,16 +238,25 @@ staleness window. Both the typed `subscribe_events` stream (an `ENDED` change)
 and `subscribe_devices` (a camera update) see the drop immediately, and the
 derived camera flags read correct on the next synchronous access.
 
-A device added to (or removed from) the console while the devices WebSocket is
-down produces no wire frame either. Every successful `update_public()` — the
-reconnect resync included — re-fetches the public bootstrap and announces that
-difference on the same channel: one `add` frame
-per device the refresh newly reports and one `remove` frame per device it no
-longer reports, delivered after the whole snapshot has merged so a subscriber
-reacting to a frame already sees a consistent bootstrap. `subscribe_devices`
-surfaces them as `DeviceChange.ADDED` / `DeviceChange.REMOVED`, exactly like
-live traffic, so consumers need no add/remove bookkeeping of their own. The
-initial `update_public()` prime stays silent — it is the baseline, not a diff.
+A device added to, removed from or changed on the console while the devices
+WebSocket is down produces no wire frame either. Every successful
+`update_public()` — the reconnect resync included — re-fetches the public
+bootstrap and merges each fetched device (and the NVR, while its id is
+unchanged) into the cached object, so cached objects stay the same objects
+across a refresh: a camera you hold keeps receiving updates, and its open
+detections and RTSPS streams survive. The refresh announces the difference on
+the same channel: one `add` frame per device the refresh newly reports, one
+`remove` frame per device it no longer reports, then one `update` frame per
+cached device or NVR whose fields changed, with `modelKey`, `id` and each
+changed wire field in `changed_data` (`new_obj` is the cached object, `old_obj`
+a copy from before the merge). They are delivered after the whole snapshot has
+merged so a subscriber reacting to a frame already sees a consistent
+bootstrap. `subscribe_devices` surfaces them as `DeviceChange.ADDED` /
+`DeviceChange.REMOVED` / `DeviceChange.UPDATED`, exactly like live traffic, so
+consumers need no bookkeeping of their own. A device whose `add` or `remove`
+arrived on the wire during the refresh, and a sensor whose `add` is still held
+(see below), get no `update`. The initial `update_public()` prime stays silent
+— it is the baseline, not a diff.
 
 A newly paired sensor that arrives through a live `add` frame is announced once
 it is complete, because public frames never carry `featureFlags`. The sensor is
@@ -518,8 +527,8 @@ devices websocket applies.
 without touching `public_bootstrap.viewers` and emits no event.
 
 A public refresh (`update_public`) that started before the PATCH can finish
-after it and overwrite the cached viewer with the old liveview. No websocket
-frame corrects that for viewers; the next refresh does.
+after it and write the old liveview back into the cached viewer. It announces
+that with an `update` frame carrying `liveview`; the next refresh corrects it.
 
 ## Public vs. private API
 
