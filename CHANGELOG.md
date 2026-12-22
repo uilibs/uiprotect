@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.6 (2026-12-22)
+
+### Bug fixes
+
+
+- Announce update_public changes before loading rtsps streams ([`9677c0f`](https://github.com/uilibs/uiprotect/commit/9677c0f37223648c950e1c17a8e7336c3e2cc90b))
+
+
 ## v25.9.5 (2026-12-22)
 
 ### Bug fixes
