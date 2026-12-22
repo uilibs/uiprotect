@@ -279,6 +279,22 @@ announced anyway. One that never connects and never gets flags is never
 announced, and its `remove` is not emitted either. `update` frames for a held sensor are emitted as usual.
 Sensors first seen through `update_public()` are not held.
 
+Any other device can be unknown to the cache although it exists: its `add`
+frame was missed, or the last `update_public()` list did not contain it yet.
+When an `update` frame reports such a camera, light, chime, siren, relay, fob,
+speaker or viewer `CONNECTED`, the library fetches that one device by id in the
+background, without a full refresh, and handles the response like the missed
+`add` frame: the device is cached and announced as `add`, a camera's streams
+follow in an `rtsps_streams` `update`, and a sounding siren gets its timer.
+REST can lag the websocket, so a failed request or one that reports another
+state is retried a few times (not after `NotAuthorized`). A device whose fetch
+brought nothing is not fetched again until a frame reports another state, a
+`remove` arrives or the devices websocket disconnects. A `remove`, a real
+`add`, another state or a devices websocket disconnect during the request
+cancels the fetch, and a device cached by
+then (by a real `add`, a refresh or a write) gets no second `add`. Bridges and
+link stations are not fetched.
+
 Alarm hubs are always loaded: `update_public()` fetches `/v1/alarm-hubs` into
 `link_stations`, and devices-websocket frames for a link station with
 `isAlarmHub` are applied and announced. The `alarm_hubs` argument of

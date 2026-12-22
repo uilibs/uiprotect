@@ -958,8 +958,9 @@ class PublicBootstrap:
 
         Otherwise drops: returns ``(None, None)`` — distinct from a merge
         failure on a *known* id, which returns ``(None, old)`` (cache entry
-        preserved; only the diff could not be applied). The reconnect hook /
-        next ``update_public`` refetches full state.
+        preserved; only the diff could not be applied). A device reported
+        ``CONNECTED`` is fetched by id and handled as its missed ``add``;
+        otherwise the reconnect hook / next ``update_public`` refetches it.
         """
         synthesized = self._synthesize_born_closed_event(api, item, model_type)
         if synthesized is not None:
