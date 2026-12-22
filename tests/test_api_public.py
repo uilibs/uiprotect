@@ -6083,10 +6083,11 @@ async def test_update_public_does_not_repeat_a_wire_announced_add(
 
 
 @pytest.mark.asyncio()
+@pytest.mark.parametrize("listed", [False, True])
 async def test_update_public_does_not_repeat_a_wire_announced_remove(
-    protect_client: ProtectApiClient,
+    protect_client: ProtectApiClient, listed: bool
 ) -> None:
-    """A device removed by a live frame during the fetch is not announced twice."""
+    """A device removed by a live frame during the fetch is removed once with it."""
     client = protect_client
     client._public_bootstrap = None
     siren = Siren.from_unifi_dict(api=client, **_siren_snapshot_item())
@@ -6103,7 +6104,7 @@ async def test_update_public_does_not_repeat_a_wire_announced_remove(
         client._process_devices_ws_message(remove_msg)
         return []
 
-    client.get_sirens_public = AsyncMock(return_value=[])  # type: ignore[method-assign]
+    client.get_sirens_public = AsyncMock(return_value=[siren] if listed else [])  # type: ignore[method-assign]
     client.get_cameras_public = AsyncMock(side_effect=cameras_side_effect)  # type: ignore[method-assign]
     captured: list[WSSubscriptionMessage] = []
     client.subscribe_devices_websocket(captured.append)
@@ -6111,7 +6112,11 @@ async def test_update_public_does_not_repeat_a_wire_announced_remove(
     pb = await client.update_public()
 
     assert SIREN_ID not in pb.sirens
-    assert [msg.action for msg in captured] == [WSAction.REMOVE]
+    assert {msg.action for msg in captured} == {WSAction.REMOVE}
+    # An unlisted siren is gone before the replayed frame, which carries no
+    # object; the refresh then announces it with the object.
+    expected = [siren] if listed else [None, siren]
+    assert [msg.old_obj for msg in captured] == expected
 
 
 @pytest.mark.asyncio()

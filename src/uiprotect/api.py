@@ -2311,10 +2311,11 @@ class ProtectApiClient(BaseApiClient):
         seen = self._public_membership_seen
         if seen is None or result.model_type is None:
             return
-        # An ``add`` whose model could not be built announces nothing a
-        # subscriber can act on, so it must not suppress the fetch diff's own
-        # announcement for the same device.
-        if action_type == "remove" or (
+        # A frame without the object (an ``add`` whose model could not be
+        # built, or a ``remove`` replayed after the merge already dropped the
+        # device) announces nothing a subscriber can act on, so it must not
+        # suppress the fetch diff's own announcement for the same device.
+        if (action_type == "remove" and result.old_obj is not None) or (
             action_type == "add" and result.new_obj is not None
         ):
             seen.add((result.model_type, str(result.item.get("id", ""))))
