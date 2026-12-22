@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.5 (2026-12-22)
+
+### Bug fixes
+
+
+- Merge a devices add frame into the cached device ([`0425f64`](https://github.com/uilibs/uiprotect/commit/0425f64a0e6199376a8c77b79b0b9a9302fc5952))
+
+
 ## v25.9.4 (2026-12-22)
 
 ### Bug fixes
