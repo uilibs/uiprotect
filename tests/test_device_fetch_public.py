@@ -311,6 +311,7 @@ async def test_failed_fetch_waits_for_change(response: Any, reset: str) -> None:
     else:
         _mock_update_public_endpoints(client)
         client._devices_ws_has_been_connected = True
+        client._on_devices_websocket_state_change(WebsocketState.DISCONNECTED)
         client._on_devices_websocket_state_change(WebsocketState.CONNECTED)
         assert client._public_resync_task is not None
         await client._public_resync_task
@@ -575,6 +576,7 @@ async def test_reconnect_during_request_keeps_snapshot_state() -> None:
     )
 
     client._devices_ws_has_been_connected = True
+    client._on_devices_websocket_state_change(WebsocketState.DISCONNECTED)
     client._on_devices_websocket_state_change(WebsocketState.CONNECTED)
     assert client._public_resync_task is not None
     await client._public_resync_task
@@ -583,6 +585,80 @@ async def test_reconnect_during_request_keeps_snapshot_state() -> None:
 
     assert task.cancelled()
     assert client.public_bootstrap.cameras[CAMERA_ID].state == "DISCONNECTED"
+
+
+@pytest.mark.asyncio()
+async def test_disconnect_during_request_leaves_no_siren_timer() -> None:
+    """A devices WS disconnect cancels the fetch; no siren timer is armed after."""
+    client = _client()
+    now_ms = int(datetime.now(UTC).timestamp() * 1000)
+    status = {"isActive": True, "activatedAt": now_ms, "duration": 60000}
+    siren_id = SIREN_PAYLOAD["id"]
+    release, _request = _blocking(
+        client, lambda _url: {**SIREN_PAYLOAD, "sirenStatus": status}
+    )
+    _update(client, siren_id, "siren", state="CONNECTED")
+    await _tick()
+    task = client._device_fetch_tasks[siren_id]
+
+    client._on_devices_websocket_state_change(WebsocketState.DISCONNECTED)
+    release.set()
+    await _tick()
+
+    assert task.cancelled()
+    assert client._device_fetch_tasks == {}
+    assert siren_id not in client.public_bootstrap.sirens
+    assert client._siren_off_tasks == {}
+
+
+@pytest.mark.asyncio()
+async def test_lagging_list_only_gets_state_replaced() -> None:
+    """A device a lagging refresh listed keeps its fields; only ``state`` changes."""
+    client = _client()
+    messages = _capture(client)
+    release, _request = _blocking(client, lambda _url: _camera(name="Fetched"))
+    _connected(client)
+    await _tick()
+    cameras = _blocking_cameras(client, [_camera("DISCONNECTED", name="Listed")])
+    refresh = asyncio.create_task(client.update_public())
+    await _tick()
+    cameras.set()
+    await refresh
+    messages.clear()
+
+    release.set()
+    await _drain(client)
+
+    camera = client.public_bootstrap.cameras[CAMERA_ID]
+    assert camera.name == "Listed"
+    assert camera.state == "CONNECTED"
+    updates = [m for m in messages if m.action is WSAction.UPDATE]
+    assert updates[0].changed_data == {
+        "id": CAMERA_ID,
+        "modelKey": "camera",
+        "state": "CONNECTED",
+    }
+    assert _adds(messages) == []
+
+
+@pytest.mark.asyncio()
+async def test_standalone_bootstrap_does_not_fetch() -> None:
+    """Frames applied to a bootstrap that is not the client's start no fetch."""
+    client = _client()
+    client._public_bootstrap = None
+    request = _respond(client)
+
+    PublicBootstrap().process_devices_ws_messages(
+        client,
+        {
+            "type": "update",
+            "item": {"id": CAMERA_ID, "modelKey": "camera", "state": "CONNECTED"},
+        },
+    )
+    await _tick()
+
+    request.assert_not_called()
+    assert client._device_fetch_tasks == {}
 
 
 @pytest.mark.asyncio()

@@ -704,7 +704,7 @@ class BaseApiClient:
         # until their response is handled.
         self._device_fetch_tasks: dict[str, asyncio.Task[None]] = {}
         # Devices whose fetch brought no device: no refetch until their
-        # ``state`` changes, a ``remove`` arrives or the devices WS reconnects.
+        # ``state`` changes, a ``remove`` arrives or the devices WS disconnects.
         self._device_fetch_failed: set[str] = set()
         # Proactive per-API-key pacer for the public path. Per-instance so
         # several consoles in one process never share a budget.
@@ -2332,6 +2332,12 @@ class ProtectApiClient(BaseApiClient):
                         self, data
                     )
                 for result in results:
+                    self._sync_device_fetch(
+                        model_type,
+                        action_type,
+                        result.item,
+                        unknown=result.old_obj is None,
+                    )
                     self._note_membership_frame(action_type, result)
                     if self._hold_sensor_frame(action_type, result):
                         continue
@@ -3188,9 +3194,6 @@ class ProtectApiClient(BaseApiClient):
             if not self._devices_ws_has_been_connected:
                 self._devices_ws_has_been_connected = True
             elif self._public_bootstrap is not None:
-                # The resync covers the gap, and the state a fetch was started
-                # for may be outdated by now.
-                self._cancel_device_fetches()
                 # This reconnect's own resync covers the gap a pending retry
                 # would, so the two never both run.
                 self._cancel_public_resync_retry()
@@ -3222,6 +3225,9 @@ class ProtectApiClient(BaseApiClient):
             # the armed expiry timers stop being trustworthy. Drop them; the
             # reconnect resync re-arms from the refreshed snapshot.
             self._cancel_all_siren_offs()
+            # The reconnect resync covers the gap, and the state a fetch was
+            # started for may be outdated by then.
+            self._cancel_device_fetches()
 
         for sub in self._devices_ws_state_subscriptions:
             try:

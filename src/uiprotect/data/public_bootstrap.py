@@ -568,7 +568,6 @@ class PublicBootstrap:
             self._refresh_rtsps_on_reconnect(api, model_type, new, prev_state)
             self._evict_rtsps_on_remove(api, model_type, action_type, item)
             self._track_sensor_fetch(api, model_type, action_type, item, prev_state)
-            api._sync_device_fetch(model_type, action_type, item, unknown=old is None)
             return DeviceWSResult(model_type, new, old, item)
 
         store = self.store_for(model_type)
@@ -582,7 +581,6 @@ class PublicBootstrap:
             api, action_type, item, model_type, _dict_slot(store)
         )
         self._track_siren_expiry(api, model_type, action_type, item)
-        api._sync_device_fetch(model_type, action_type, item, unknown=old is None)
         return DeviceWSResult(model_type, new, old, item)
 
     def _state_before_apply(

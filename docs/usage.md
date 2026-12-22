@@ -289,8 +289,9 @@ follow in an `rtsps_streams` `update`, and a sounding siren gets its timer.
 REST can lag the websocket, so a failed request or one that reports another
 state is retried a few times (not after `NotAuthorized`). A device whose fetch
 brought nothing is not fetched again until a frame reports another state, a
-`remove` arrives or the devices websocket reconnects. A `remove`, a real `add`
-or another state during the request cancels the fetch, and a device cached by
+`remove` arrives or the devices websocket disconnects. A `remove`, a real
+`add`, another state or a devices websocket disconnect during the request
+cancels the fetch, and a device cached by
 then (by a real `add`, a refresh or a write) gets no second `add`. Bridges and
 link stations are not fetched.
 
