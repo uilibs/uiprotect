@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.11 (2026-12-22)
+
+### Bug fixes
+
+
+- Apply public-api responses to every device class ([`1f78f36`](https://github.com/uilibs/uiprotect/commit/1f78f3650fef0c032cf31701bcad9c21f528333e))
+
+
 ## v25.9.10 (2026-12-22)
 
 ### Bug fixes
