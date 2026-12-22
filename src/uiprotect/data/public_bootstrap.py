@@ -849,7 +849,11 @@ class PublicBootstrap:
 
         Return value semantics ``(new, old)``:
 
-        * ``add`` success → ``(new, old)`` (``old`` is whatever was cached).
+        * ``add`` for a cached :class:`PublicIdentifiedModel` with the same id
+          → ``(cached, copy)``: the parsed frame is merged into the cached
+          object, ``copy`` is a shallow copy taken before the merge.
+        * other ``add`` success → ``(new, old)`` (``old`` is whatever was
+          cached, now replaced).
         * ``add`` failure → ``(None, old)`` — cache untouched.
         * ``remove`` → ``(None, old)`` — ``old`` removed from cache.
         * ``update`` on unknown id → ``(None, None)`` — cache untouched.
@@ -866,34 +870,7 @@ class PublicBootstrap:
             return None, old
 
         if action_type == "add":
-            try:
-                if slot.factory is not None:
-                    new = slot.factory(item, api)
-                else:
-                    new = cast(
-                        "ProtectModelWithId",
-                        create_from_unifi_dict(item, api=api, model_type=model_type),
-                    )
-            except Exception as err:
-                _warn_once(
-                    self._warned_merge_failures,
-                    ("add", model_type.value),
-                    "Could not create %s from public API add payload: %s",
-                    model_type.value,
-                    err,
-                )
-                return None, old
-            if (
-                model_type is ModelType.SENSOR
-                and old is not None
-                and item.get("featureFlags") is None
-            ):
-                # Public frames carry no ``featureFlags``; keep the cached ones.
-                cast("PublicSensor", new).feature_flags = cast(
-                    "PublicSensor", old
-                ).feature_flags
-            slot.put(obj_id, new)
-            return new, old
+            return self._apply_add(api, item, model_type, slot, old)
 
         if action_type == "update":
             if old is None:
@@ -904,6 +881,50 @@ class PublicBootstrap:
                 return merged, old
 
         return None, old
+
+    def _apply_add(
+        self,
+        api: ProtectApiClient,
+        item: dict[str, Any],
+        model_type: ModelType,
+        slot: _Slot,
+        old: ProtectModelWithId | None,
+    ) -> tuple[ProtectModelWithId | None, ProtectModelWithId | None]:
+        """Apply an ``add``: merge into a cached same-id device, else store ``new``."""
+        try:
+            if slot.factory is not None:
+                new = slot.factory(item, api)
+            else:
+                new = cast(
+                    "ProtectModelWithId",
+                    create_from_unifi_dict(item, api=api, model_type=model_type),
+                )
+        except Exception as err:
+            _warn_once(
+                self._warned_merge_failures,
+                ("add", model_type.value),
+                "Could not create %s from public API add payload: %s",
+                model_type.value,
+                err,
+            )
+            return None, old
+        if (
+            model_type is ModelType.SENSOR
+            and old is not None
+            and item.get("featureFlags") is None
+        ):
+            # Public frames carry no ``featureFlags``; keep the cached ones.
+            cast("PublicSensor", new).feature_flags = cast(
+                "PublicSensor", old
+            ).feature_flags
+        if isinstance(old, PublicIdentifiedModel) and old.id == new.id:
+            # Merge so state the frame does not carry (``rtsps_streams``,
+            # open detections) survives and held references keep updating.
+            old_copy = old.model_copy()
+            old._apply_from_response(cast("PublicIdentifiedModel", new))
+            return old, old_copy
+        slot.put(item["id"], new)
+        return new, old
 
     def _apply_unknown_update(
         self,
