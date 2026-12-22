@@ -258,6 +258,13 @@ arrived on the wire during the refresh, and a sensor whose `add` is still held
 (see below), get no `update`. The initial `update_public()` prime stays silent
 — it is the baseline, not a diff.
 
+A live devices-websocket `add` frame for a device (or the NVR) that is already
+cached under the same id is merged into the cached object like a refresh, so
+it keeps its RTSPS streams and open detections and a held reference keeps
+receiving updates. It is still announced as `add`, with `new_obj` the cached
+object and `old_obj` a copy from before the merge. An NVR `add` with another
+id, and an `add` for a cached liveview or event, replace the cached object.
+
 A newly paired sensor that arrives through a live `add` frame is announced once
 it is complete, because public frames never carry `featureFlags`. The sensor is
 cached on its first frame, but its `add` is held until the background REST fetch has filled in the flags, so

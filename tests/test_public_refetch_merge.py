@@ -493,7 +493,7 @@ async def test_streams_survive_refetch_and_stay_out_of_changed_data(
 async def test_add_frame_for_cached_camera_keeps_streams(
     protect_client: ProtectApiClient,
 ) -> None:
-    """A camera an ``add`` replaced during the fetch still has streams on return."""
+    """An ``add`` for a cached camera during the fetch keeps its streams."""
     client = protect_client
     await _prime(
         client, get_cameras_public=[_build(client, PublicCamera, CAMERA_PAYLOAD)]
@@ -510,6 +510,7 @@ async def test_add_frame_for_cached_camera_keeps_streams(
     await client.update_public()
 
     assert client.public_bootstrap.cameras[CAMERA_ID].rtsps_streams is STREAMS
+    client.get_camera_rtsps_streams.assert_not_awaited()
 
 
 @pytest.mark.asyncio()

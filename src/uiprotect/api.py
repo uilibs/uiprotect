@@ -5778,17 +5778,6 @@ class ProtectApiClient(BaseApiClient):
         if pb is None:
             pb = PublicBootstrap()
 
-        # The merge keeps a cached camera's streams, but an ``add`` frame for a
-        # cached camera that lands during the fetch replaces the object with
-        # one whose ``rtsps_streams`` default to ``None``; they are carried
-        # forward by id after the merge so the never-empty contract holds
-        # across a resync.
-        previous_streams = {
-            camera_id: camera.rtsps_streams
-            for camera_id, camera in pb.cameras.items()
-            if camera.rtsps_streams is not None
-        }
-
         # Bind coroutines to their labels and attribute names to avoid
         # manual index synchronization bugs.
         # ``_fetch_arm_profiles`` fetches without self-applying so
@@ -5832,7 +5821,7 @@ class ProtectApiClient(BaseApiClient):
         self._public_membership_seen = seen
         try:
             await self._fetch_and_apply_public_snapshot(
-                pb, endpoints, previous_streams, seen, was_primed=was_primed
+                pb, endpoints, seen, was_primed=was_primed
             )
         finally:
             self._public_membership_seen = None
@@ -5842,7 +5831,6 @@ class ProtectApiClient(BaseApiClient):
         self,
         pb: PublicBootstrap,
         endpoints: list[tuple[Any, str, str]],
-        previous_streams: dict[str, RTSPSStreams],
         seen: set[tuple[ModelType, str]],
         *,
         was_primed: bool,
@@ -5915,11 +5903,6 @@ class ProtectApiClient(BaseApiClient):
             for handler, msg in replay:
                 handler(msg)
 
-        # Carry forward before notifying anyone, so a store-change callback
-        # never reads an emptied ``rtsps_streams`` from a re-parsed camera.
-        for camera_id, camera in pb.cameras.items():
-            if camera.rtsps_streams is None and camera_id in previous_streams:
-                camera.rtsps_streams = previous_streams[camera_id]
         for change in store_changes:
             self._emit_public_store_change(change)
         await self._prime_rtsps_streams(pb)
@@ -6117,10 +6100,9 @@ class ProtectApiClient(BaseApiClient):
         """
         Populate each camera's ``rtsps_streams`` after an ``update_public`` fetch.
 
-        Runs after the streams of cameras an ``add`` frame replaced during the
-        fetch were carried forward by id, and fetches streams for the
-        genuinely-missing connected cameras under a bounded concurrency
-        semaphore. Each fetch is bounded by ``RTSPS_PRIME_TIMEOUT`` and retried
+        Fetches streams for the connected cameras that have none (new, or
+        removed and added again) under a bounded concurrency semaphore; a
+        merge or an ``add`` frame for a cached camera keeps its streams. Each fetch is bounded by ``RTSPS_PRIME_TIMEOUT`` and retried
         ``RTSPS_PRIME_RETRIES`` times on transient failure. Best-effort per
         camera: one slow/unreachable camera cannot abort the prime, and the
         cameras that still fail are aggregated into a single ``WARNING`` so the
