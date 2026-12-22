@@ -414,6 +414,25 @@ async def test_arm_mode_set_during_refresh_stays(
 
 
 @pytest.mark.asyncio()
+async def test_arm_mode_changed_without_alarm_write_merges_and_announces(
+    protect_client: ProtectApiClient,
+) -> None:
+    """Without an alarm method call, a fetched ``arm_mode`` merges and announces."""
+    client = protect_client
+    await _prime(client, get_nvr_public=_nvr(client, "NVR", "armed"))
+    nvr = client.public_bootstrap.nvr
+    _refetch(client, "get_nvr_public", _nvr(client, "NVR", "disabled"))
+    captured = _capture(client)
+
+    await client.update_public()
+
+    assert client.public_bootstrap.nvr is nvr
+    assert nvr.arm_mode.status is NvrArmModeStatus.DISABLED
+    assert _frames(captured) == [(WSAction.UPDATE, nvr.id)]
+    assert "armMode" in captured[0].changed_data
+
+
+@pytest.mark.asyncio()
 async def test_delete_streams_while_refresh_loads_them(
     protect_client: ProtectApiClient,
 ) -> None:
