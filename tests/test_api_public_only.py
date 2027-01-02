@@ -131,6 +131,25 @@ async def test_update_public_works_without_private_session() -> None:
 
 
 @pytest.mark.asyncio()
+async def test_update_public_html_response_logs_only_debug(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A starting console's 200 HTML page is logged at debug for every endpoint."""
+    client = _public_only_client()
+    client.api_request_raw = AsyncMock(return_value=b"<!doctype html>")
+
+    with caplog.at_level("DEBUG", logger="uiprotect"):
+        pb = await client.update_public()
+
+    assert pb.nvr is None
+    assert not [r for r in caplog.records if r.levelname != "DEBUG"]
+    unavailable = [
+        r for r in caplog.records if "Could not decode JSON from" in r.getMessage()
+    ]
+    assert len(unavailable) == client.api_request_raw.await_count > 0
+
+
+@pytest.mark.asyncio()
 async def test_subscribe_events_registers_without_auth() -> None:
     client = _public_only_client()
     unsub = client.subscribe_events_websocket(lambda _msg: None)

@@ -1329,7 +1329,6 @@ class BaseApiClient:
             try:
                 json_data = orjson.loads(data)
             except orjson.JSONDecodeError as ex:
-                _LOGGER.error("Could not decode JSON from %s", url)
                 raise NvrError(f"Could not decode JSON from {url}") from ex
             else:
                 return json_data
