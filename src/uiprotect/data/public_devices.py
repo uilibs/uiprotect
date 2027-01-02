@@ -2019,16 +2019,17 @@ class PublicSirenStatus(ProtectBaseObject):
         Returns ``None`` when the siren is idle — either because ``activated_at``
         / ``duration`` are not set, or because ``is_active`` is ``False`` (e.g.
         after a manual stop, where the server may leave the timing fields
-        populated). Derived from the websocket payload so no extra API call is
-        needed — HA can compare against ``datetime.now(UTC)`` instead of
-        maintaining its own timer.
+        populated) — or when ``duration`` is ``0``, a run without a planned end.
+        Derived from the websocket payload so no extra API call is needed — HA
+        can compare against ``datetime.now(UTC)`` instead of maintaining its own
+        timer.
 
         ``duration`` is in milliseconds here even though
         :meth:`ProtectApiClient.play_siren_public` takes seconds: the spec
         types the status field as ``sirenDuration`` (5000/10000/20000/30000 ms)
         and the play request body as ``sirenDurationSeconds`` (5/10/20/30 s).
         """
-        if not self.is_active or self.activated_at is None or self.duration is None:
+        if not self.is_active or self.activated_at is None or not self.duration:
             return None
         return from_js_time(self.activated_at) + timedelta(milliseconds=self.duration)
 
