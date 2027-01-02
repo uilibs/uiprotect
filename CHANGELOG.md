@@ -1,5 +1,13 @@
 # Changelog
 
+## v26.0.1 (2027-01-02)
+
+### Bug fixes
+
+
+- Drop the error log for undecodable json responses ([`00fdce9`](https://github.com/uilibs/uiprotect/commit/00fdce9deaf1f5ac5f5f7d13591b8e35100eead8))
+
+
 ## v26.0.0 (2027-01-02)
 
 ### Bug fixes
