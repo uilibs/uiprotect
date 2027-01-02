@@ -1,5 +1,13 @@
 # Changelog
 
+## v25.9.13 (2027-01-02)
+
+### Bug fixes
+
+
+- Treat a siren duration of 0 as no planned end ([`b31e170`](https://github.com/uilibs/uiprotect/commit/b31e170b2f35a0f300f6e723cfa1849774536d9a))
+
+
 ## v25.9.12 (2026-12-22)
 
 ### Bug fixes
