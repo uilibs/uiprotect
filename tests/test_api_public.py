@@ -1805,6 +1805,68 @@ async def test_update_public_rearms_siren_expiry_on_the_snapshot_deadline(
     assert captured[1].changed_data["sirenStatus"]["isActive"] is False
 
 
+def _siren_status_ws_message(*, is_active: bool, duration: int) -> Mock:
+    """Build a devices-WS siren status update for a run started just now."""
+    return _mock_text_ws_message(
+        {
+            "type": "update",
+            "item": {
+                "id": SIREN_ID,
+                "modelKey": "siren",
+                "sirenStatus": {
+                    "isActive": is_active,
+                    "activatedAt": int(time.time() * 1000),
+                    "duration": duration,
+                },
+            },
+        }
+    )
+
+
+@pytest.mark.asyncio()
+async def test_siren_zero_duration_frame_stays_active_until_server_stop(
+    protect_client: ProtectApiClient,
+) -> None:
+    """A ``duration: 0`` run arms no timer and ends only on the server's frame."""
+    client = protect_client
+    _build_siren(client)
+    sirens = client._public_bootstrap.sirens
+
+    client._process_devices_ws_message(
+        _siren_status_ws_message(is_active=True, duration=0)
+    )
+    assert sirens[SIREN_ID].is_active is True
+    assert client._siren_off_tasks == {}
+
+    client._process_devices_ws_message(
+        _siren_status_ws_message(is_active=False, duration=0)
+    )
+    assert sirens[SIREN_ID].is_active is False
+    assert client._siren_off_tasks == {}
+
+
+@pytest.mark.asyncio()
+async def test_siren_zero_duration_frame_cancels_timed_run(
+    protect_client: ProtectApiClient,
+) -> None:
+    """A ``duration: 0`` frame drops the timer armed for an earlier timed run."""
+    client = protect_client
+    _build_siren(client)
+
+    client._process_devices_ws_message(
+        _siren_status_ws_message(is_active=True, duration=30000)
+    )
+    timed = client._siren_off_tasks[SIREN_ID]
+
+    client._process_devices_ws_message(
+        _siren_status_ws_message(is_active=True, duration=0)
+    )
+    assert client._siren_off_tasks == {}
+    with pytest.raises(asyncio.CancelledError):
+        await timed
+    assert client._public_bootstrap.sirens[SIREN_ID].is_active is True
+
+
 @pytest.mark.asyncio()
 async def test_update_public_replays_events_ws_frames_from_prime_window(
     protect_client: ProtectApiClient,

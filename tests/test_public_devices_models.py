@@ -1496,6 +1496,12 @@ def test_public_siren_turn_off_at_matches_activated_at_dt() -> None:
     assert status.turn_off_at == EPOCH_DT + timedelta(seconds=5)
 
 
+def test_public_siren_turn_off_at_is_none_for_zero_duration() -> None:
+    """An active status with ``duration=0`` has no planned end."""
+    status = PublicSirenStatus(is_active=True, activated_at=EPOCH_MS, duration=0)
+    assert status.turn_off_at is None
+
+
 SIREN_PAYLOAD: dict[str, Any] = {
     "id": "siren1",
     "modelKey": "siren",
