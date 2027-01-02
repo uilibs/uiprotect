@@ -1,5 +1,13 @@
 # Changelog
 
+## v26.0.0 (2027-01-02)
+
+### Bug fixes
+
+
+- Remove the deprecated alarm_hubs parameter ([`c5d82b8`](https://github.com/uilibs/uiprotect/commit/c5d82b8f731a36e52554aec92815fbd4f52890be))
+
+
 ## v25.9.13 (2027-01-02)
 
 ### Bug fixes
